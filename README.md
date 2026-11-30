@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  不修改安装包，通过本地 CDP 实时注入，覆盖 39 个独立模块与 144 项单元测试。<br>
+  不修改安装包，通过本地 CDP 实时注入，覆盖 42 个独立模块与 178 项单元测试。<br>
   支持 <code>--only</code> 按需安装、设置面板内一键检查更新与 <code>user/</code> 个人配置热重载。
 </p>
 
@@ -89,6 +89,7 @@ node install.mjs install --only i18n,metrics
 | `fixes` | 设置弹窗路由死锁修复与 `Cmd/Ctrl + -/=/0` 缩放快捷键 |
 | `suggest` | 输入框下一句预测（Ghost Text + `Tab` / `→` 补全，默认关闭） |
 | `activity` | 侧栏活动视图（Activity View，`⌥⌘U` / `Ctrl+Alt+U`，优先/按日分组、两行回复预览与状态筛选，默认关闭） |
+| `analytics` | 用量与分析（本地会话历史、模型与项目分布，默认关闭） |
 
 **跳过 `assets/` 与 `tests/` 精简拉取（全平台通用）：**
 
@@ -116,7 +117,7 @@ node install.mjs install --only i18n,metrics
 | `node --disable-warning=ExperimentalWarning install.mjs doctor` | 检查 Node 版本、CDP 状态、`core/manifest.json` 哈希及页面挂载状态 |
 | `node --disable-warning=ExperimentalWarning install.mjs verify [--safe-mode]` | 单次注入并校验；`--safe-mode` 跳过 `user/` 自定义脚本以便排障 |
 | `node install.mjs rollback` / `uninstall` | 回滚至上一份 `core/` 备份 / 停止服务并还原英文界面与原生样式 |
-| `npm run check` / `npm test` | 校验全部 `.mjs` 与拼接后的前端脚本语法，运行 144 项 `node:test` 单元测试 |
+| `npm run check` / `npm test` | 校验全部 `.mjs` 与拼接后的前端脚本语法，运行 178 项 `node:test` 单元测试 |
 
 </details>
 
@@ -224,7 +225,7 @@ node install.mjs install --only i18n,metrics
   - `quotaStyle`：`"segments"`（默认）| `"bar"` | `"rings"` | `"gauge"` | `"dots"` | `"compact"`
   - `quotaOtherStyle`：`"lines"`（默认）| `"text"` | `"segments"` | `"rings"` | `"rows"` | `"hidden"`
   - `fonts`：`{ mode: "global" | "split", global, ui, chat, code }`，留空跟随 Codex 主题
-  - `modules`：`theme`、`i18n`、`metrics`、`quota`、`quotaSidebar`、`activityView`、`sshRemote`、`promptSuggestions`、`deadlockHealer`、`zoomShortcuts`、`cdpAutoRelaunch`、`customCss`、`customJs`
+  - `modules`：`theme`、`i18n`、`metrics`、`quota`、`quotaSidebar`、`activityView`、`usageAnalytics`、`sshRemote`、`promptSuggestions`、`deadlockHealer`、`zoomShortcuts`、`cdpAutoRelaunch`、`customCss`、`customJs`
   - `activityView`：`{ showPriority, showPinned, showScheduled, unreadOnly }`（侧栏活动视图筛选偏好）
   - `promptSuggestionModel`（默认 `"gemini-3.8-flash-low"`）、`sshHosts`（显式主机白名单）
 - [user/i18n.override.json](user/i18n.override.json)：追加或覆盖翻译词条。
@@ -233,7 +234,7 @@ node install.mjs install --only i18n,metrics
 </details>
 
 <details>
-<summary>展开：源码模块结构（core/ 39 模块与 144 项单元测试）与本地构建</summary>
+<summary>展开：源码模块结构（core/ 42 模块与 178 项单元测试）与本地构建</summary>
 
 | 定制方向 | 对应文件 |
 | :--- | :--- |
@@ -242,6 +243,7 @@ node install.mjs install --only i18n,metrics
 | 状态机与用量统计面板 | [core/runtime/40-status-machine.js](core/runtime/40-status-machine.js)、[core/runtime/50-telemetry-ui.js](core/runtime/50-telemetry-ui.js)、[core/daemon/telemetry-renderer.mjs](core/daemon/telemetry-renderer.mjs)、[core/styles/30-telemetry.css](core/styles/30-telemetry.css) |
 | 模型额度显示（5h / 7d） | [core/runtime/55-quota-ui.js](core/runtime/55-quota-ui.js)、[core/styles/35-quota.css](core/styles/35-quota.css) |
 | 侧栏活动视图（Activity View） | [core/runtime/65-activity-view.js](core/runtime/65-activity-view.js)、[core/styles/38-activity-view.css](core/styles/38-activity-view.css)、[core/daemon/activity-previews.mjs](core/daemon/activity-previews.mjs) |
+| 本地用量分析 | [界面](core/runtime/68-usage-analytics.js)、[样式](core/styles/42-usage-analytics.css)、[数据汇总](core/daemon/usage-analytics.mjs) |
 | 输入预测与模型解析 | [core/daemon/prompt-suggest.mjs](core/daemon/prompt-suggest.mjs)、[core/runtime/70-prompt-suggestions.js](core/runtime/70-prompt-suggestions.js) |
 | 词典与按需分组 | [core/i18n.json](core/i18n.json)、[core/runtime/60-i18n-engine.js](core/runtime/60-i18n-engine.js)、[core/installer/features.mjs](core/installer/features.mjs) |
 
@@ -255,7 +257,7 @@ node install.mjs build-manifest && npm run check && npm test && node install.mjs
 antigravity-codex-theme/
 ├── assets/         # README 展示图
 ├── core/           # daemon/ · runtime/ · styles/ · installer/ · daemon.mjs · shared.mjs · i18n.json · manifest.json
-├── tests/          # 144 项 node:test 单元测试
+├── tests/          # 178 项 node:test 单元测试
 ├── user/           # 个人配置与热重载目录
 ├── install.mjs     # 安装、更新、重启与运维 CLI
 ├── SKILL.md        # AI Agent 操作指南
@@ -286,4 +288,4 @@ antigravity-codex-theme/
 
 ## English Overview
 
-`antigravity-codex-theme` brings Codex light & dark themes, custom local fonts (with pure-Node SFNT auto-discovery for global or split UI / Chat / Code scopes), Ink 5h/7d model quota display (independent toggles for panel footer and sidebar block, 6×6 mix-and-match styles, instant live refresh on open/focus/reset, passive native-usage sync & click-to-refresh), Chinese UI, Swarm Board & Electron native right-click context menu localization (`2,100+` in-place `WeakMap` entries with project/branch/group name guards and instant CDP target discovery), an embedded native **Settings → Codex Theme** panel with live self-updater, an opt-in Codex-style **Sidebar Activity View** (`Opt+Cmd+U` / `Ctrl+Alt+U` with 5-state attention grouping, daily timeline, 2-line read-only SQLite reply previews, and filters), and multi-pane live session telemetry (dynamic width-adaptive wrapping for both `compact` and `detailed` modes, concurrent split-screen multi-conversation tracking, Side Question panes, opt-in read-only SSH Remote, and opt-in session-isolated Ghost Text prompt suggestions) to Google Antigravity (`2.30.x` – `2.36.0+`) without touching the application bundle. Built as 39 modules with 144 `node:test` unit tests (Node.js `>= 22.13.0`, macOS / Windows / Linux, MIT License).
+`antigravity-codex-theme` brings Codex light & dark themes, custom local fonts (with pure-Node SFNT auto-discovery for global or split UI / Chat / Code scopes), Ink 5h/7d model quota display (independent toggles for panel footer and sidebar block, 6×6 mix-and-match styles, instant live refresh on open/focus/reset, passive native-usage sync & click-to-refresh), Chinese UI, Swarm Board & Electron native right-click context menu localization (`2,100+` in-place `WeakMap` entries with project/branch/group name guards and instant CDP target discovery), an embedded native **Settings → Codex Theme** panel with live self-updater, an opt-in Codex-style **Sidebar Activity View** (`Opt+Cmd+U` / `Ctrl+Alt+U` with 5-state attention grouping, daily timeline, 2-line read-only SQLite reply previews, and filters), and multi-pane live session telemetry (dynamic width-adaptive wrapping for both `compact` and `detailed` modes, concurrent split-screen multi-conversation tracking, Side Question panes, opt-in read-only SSH Remote, and opt-in session-isolated Ghost Text prompt suggestions) to Google Antigravity (`2.30.x` – `2.36.0+`) without touching the application bundle. Built as 42 modules with 178 `node:test` unit tests (Node.js `>= 22.13.0`, macOS / Windows / Linux, MIT License).
