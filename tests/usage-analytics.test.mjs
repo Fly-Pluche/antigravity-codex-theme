@@ -1,0 +1,400 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import vm from 'node:vm';
+import { EventEmitter } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { createUsageAnalyticsReader } from '../core/daemon/usage-analytics.mjs';
+import { createBundleController, sanitizeConfigPatch } from '../core/daemon/paths.mjs';
+import { createCdpManager } from '../core/daemon/cdp-bridge.mjs';
+
+const localNoon = day => new Date(2026, 10, day, 12).getTime();
+const nowMs = localNoon(30);
+const id = n => 'aaaaaaaa-1234-1234-abcd-' + String(n).padStart(12, '0');
+const model = 'Gemini 4 Neon (XHigh)';
+const label = 'Gemini 4 Neon (Extra High)';
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-usage-analytics-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function varint(n) {
+  const bytes = [];
+  while (n >= 128) {
+    bytes.push(n % 128 + 128);
+    n = Math.floor(n / 128);
+  }
+  return Buffer.from([...bytes, n]);
+}
+
+function proto(fields) {
+  return Buffer.concat(fields.flatMap(([num, value]) => {
+    if (typeof value === 'number') return [varint(num * 8), varint(value)];
+    const bytes = Buffer.from(value);
+    return [varint(num * 8 + 2), varint(bytes.length), bytes];
+  }));
+}
+
+function timestamp(ms) {
+  return proto([[1, Math.floor(ms / 1000)], [2, (ms % 1000) * 1000000]]);
+}
+
+// Per unit: 100 fresh input, 60 cache reads, 10 cache writes, 30 output
+// (including 12 thinking), one second to first token and three seconds streaming.
+function generation(step, name = model, units = 1) {
+  const usage = proto([[2, 100 * units], [3, 30 * units], [4, 10 * units],
+    [5, 60 * units], [9, 12 * units], [10, 18 * units]]);
+  return proto([[2, step], [1, proto([
+    [4, usage], [9, proto([[10, proto([[4, 1000]])]])], [11, proto([[1, 1]])],
+    [12, proto([[1, 3]])], [21, name]
+  ])]]);
+}
+
+function createDb(dir, dbId, { created, project = 'workspace', steps = [], rows = [] } = {}) {
+  const file = path.join(dir, dbId + '.db');
+  const db = new DatabaseSync(file);
+  try {
+    // No payload column: accidentally querying step_payload must break these assertions.
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);' +
+      'CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);' +
+      'CREATE TABLE trajectory_metadata_blob (data BLOB)');
+    if (created) db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)')
+      .run(proto([[2, timestamp(created)], [18, project]]));
+    const insertStep = db.prepare('INSERT INTO steps VALUES (?, ?, ?)');
+    for (const [idx, type, ms] of steps) insertStep.run(idx, type, ms ? proto([[1, timestamp(ms)]]) : null);
+    const insertRow = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
+    rows.forEach((row, idx) => insertRow.run(idx, row));
+  } finally {
+    db.close();
+  }
+  return file;
+}
+
+function reader(cacheFile = null, Db = DatabaseSync) {
+  return createUsageAnalyticsReader({ getDatabaseSync: () => Db, cacheFile });
+}
+
+test('real SQLite generation and step metadata produce day-level KPI, model, effort and workspace totals', async t => {
+  const dir = tempDir(t);
+  const first = localNoon(23);
+  const last = localNoon(30) + 321;
+  createDb(dir, id(1), {
+    created: first, project: 'project-1',
+    steps: [[2, 15, first], [3, 14, last], [4, 101, last], [5, 132, last],
+      [6, 23, last], [7, 17, last], [8, 15, last]],
+    rows: [generation(1, 'Old model', 4), generation(8), generation(9), Buffer.alloc(0)]
+  });
+  createDb(dir, id(2), {
+    created: localNoon(24), project: 'project-2', rows: [generation(4, 'Second (Low)', 2)]
+  });
+  const get = reader().getUsageAnalytics;
+  const opts = { nowMs };
+  const result = await get(dir, opts);
+  assert.equal(result.ok, true);
+  assert.equal(result.sqliteAvailable, true);
+  assert.equal(result.window.startDay, '2026-11-24');
+  assert.equal(result.window.endDay, '2026-11-30');
+  const k = result.kpis;
+  for (const [key, val] of Object.entries({
+    calls: 3, activeChats: 2, userTurns: 1, compactions: 1, toolCalls: 2,
+    inTok: 400, cacheRead: 240, cacheWrite: 40, outTok: 120, thinkTok: 48,
+    respTok: 72, totalTok: 800, effectiveTok: 560, durSec: 12, avgTtftSec: 1,
+    prevPeriodTotalTok: 800, prevPeriodEffectiveTok: 560, prevPeriodCalls: 1, prevPeriodDurSec: 4
+  })) assert.equal(k[key], val, key);
+  assert.ok(Math.abs(k.avgTps - 120 / 9) < 0.01);
+  assert.ok(Math.abs(k.cacheHitRate - 100 * 240 / 680) < 0.01);
+  assert.equal(k.peakCtxPct, 34);
+  const chat = result.topChats.find(c => c.id === id(1));
+  assert.equal(chat.projectId, 'project-1');
+  assert.equal(chat.createdMs, first);
+  assert.equal(chat.lastActiveMs, last);
+  assert.equal(chat.byModel[label].totalTok, 400);
+  assert.equal(chat.byEffort.xhigh.calls, 2);
+  assert.equal(chat.peakCtxTokens, 170);
+  assert.equal(chat.peakCtxLimit, 1000);
+  assert.equal(chat.sharePct, 50);
+  assert.equal(result.history.days[0].detail.chats, 1);
+  assert.equal(result.history.days[6].detail.calls, 2);
+
+  for (const breakdown of ['model', 'effort', 'tokenType', 'project']) {
+    for (const [metric, expected] of Object.entries({ totalTok: 800, effectiveTok: 560, calls: 3, durSec: 12 })) {
+      const { history } = await get(dir, { nowMs, metric, breakdown });
+      assert.equal(history.grandTotal, expected, breakdown + '/' + metric);
+      assert.equal(history.days.length, 7);
+      assert.ok(Math.abs(history.series.reduce((n, s) => n + s.total, 0) - expected) < 1e-8);
+      for (const day of history.days) {
+        assert.ok(Math.abs(Object.values(day.breakdown).reduce((a, b) => a + b, 0) - day.total) < 1e-8);
+      }
+      if (breakdown === 'tokenType' && ['totalTok', 'effectiveTok'].includes(metric)) {
+        const totals = Object.fromEntries(history.series.map(s => [s.key, s.total]));
+        assert.equal(totals.inTok, 400);
+        assert.equal(totals.cacheRead || 0, metric === 'totalTok' ? 240 : 0);
+        assert.equal(totals.cacheWrite, 40);
+        assert.equal(totals.outTok, 120);
+      }
+      if (metric === 'totalTok' && breakdown !== 'tokenType') {
+        const keys = { model: [label, 'Second (Low)'], effort: ['xhigh', 'low'], project: ['project-1', 'project-2'] };
+        assert.deepEqual(new Set(history.series.map(s => s.key)), new Set(keys[breakdown]));
+      }
+    }
+  }
+});
+
+test('calendar windows, previous periods, day pin and all-time scope keep chat counts separate from history', async t => {
+  const dir = tempDir(t);
+  for (const [index, day] of [30, 25, 20, 1, -20, -100].entries()) {
+    createDb(dir, id(index), { created: localNoon(day), rows: [generation(0, '', index + 1)] });
+  }
+  const get = reader().getUsageAnalytics;
+  for (const [days, activeChats] of [[7, 2], [30, 4], [90, 5]]) {
+    const result = await get(dir, { nowMs, days });
+    assert.equal(result.window.dayKeys.length, days);
+    assert.equal(result.kpis.activeChats, activeChats);
+    assert.equal(result.topChats.length, activeChats);
+    assert.equal(result.topChats[0].id, id(activeChats - 1));
+    assert.ok(result.topChats[0].byModel.Unknown);
+    assert.equal(result.topChats[0].byEffort.standard.calls, 1);
+  }
+  const prev = await get(dir, { nowMs, days: 7, offsetDays: 7 });
+  assert.equal(prev.window.endDay, '2026-11-23');
+  assert.equal(prev.kpis.calls, 1);
+  const all = await get(dir, { nowMs, chatScope: 'all' });
+  assert.equal(all.topChats.length, 6);
+  assert.equal(all.kpis.calls, 2);
+  for (const chatScope of ['all', 'period']) {
+    const pinned = await get(dir, { nowMs, selectedDay: '2026-11-25', chatScope });
+    assert.deepEqual(pinned.topChats.map(chat => chat.id), [id(1)]);
+    assert.equal(pinned.history.grandTotal, 600);
+  }
+});
+
+test('cache survives restart, skips unchanged and empty DBs, reparses WAL changes and prunes removed files', async t => {
+  const dir = tempDir(t);
+  const cache = path.join(dir, 'cache.json');
+  const dbFile = createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
+  createDb(dir, id(2));
+  createDb(dir, 'not-a-uuid');
+  const opens = [];
+  class CountedDb extends DatabaseSync {
+    constructor(pathname, opts) {
+      opens.push({ pathname, opts });
+      super(pathname, opts);
+    }
+  }
+  const writer = new DatabaseSync(dbFile);
+  t.after(() => writer.close());
+  writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0');
+  writer.exec('UPDATE gen_metadata SET data = data WHERE idx = 0');
+  writer.prepare('INSERT INTO gen_metadata VALUES (-1, ?)').run(Buffer.alloc(0));
+  const first = reader(cache, CountedDb);
+  const query = instance => instance.getUsageAnalytics(dir, { nowMs });
+  const cold = await query(first);
+  assert.equal(cold.scanStats.totalDbs, 2);
+  assert.equal(cold.scanStats.parsedDbs, 2);
+  assert.equal(opens.length, 2);
+  assert.ok(opens.every(o => o.opts.readOnly && o.opts.timeout === 150));
+  assert.ok(fs.existsSync(cache));
+  assert.equal((await query(first)).scanStats.cachedDbs, 2);
+  const restart = reader(cache, CountedDb);
+  assert.equal((await query(restart)).scanStats.cachedDbs, 2);
+  assert.equal(opens.length, 2);
+  // Each transaction grows the WAL without changing the main database file.
+  for (const idx of [1, 2]) {
+    const before = fs.statSync(dbFile);
+    writer.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(idx, generation(0));
+    const after = fs.statSync(dbFile);
+    assert.equal(after.mtimeMs, before.mtimeMs);
+    assert.equal(after.size, before.size);
+    const changed = await query(restart);
+    assert.equal(changed.scanStats.parsedDbs, 1);
+    assert.equal(changed.kpis.calls, idx + 1);
+  }
+  fs.unlinkSync(path.join(dir, id(2) + '.db'));
+  assert.equal((await query(restart)).scanStats.totalDbs, 1);
+  assert.ok(!fs.readFileSync(cache, 'utf8').includes(id(2)));
+});
+
+test('missing SQLite yields a usable empty analytics response', async t => {
+  const result = await reader(null, null).getUsageAnalytics(tempDir(t), { nowMs });
+  assert.equal(result.ok, true);
+  assert.equal(result.sqliteAvailable, false);
+  assert.equal(result.window.days, 7);
+  assert.equal(result.kpis.totalTok, 0);
+  assert.deepEqual(result.topChats, []);
+});
+
+test('more than eight series merge the remaining keys into Other and cap the ranking at fifty chats', async t => {
+  const dir = tempDir(t);
+  for (let i = 1; i <= 51; i++) createDb(dir, id(i), {
+    created: nowMs, rows: [generation(0, 'Model ' + i, i)]
+  });
+  const { history, topChats } = await reader().getUsageAnalytics(dir, { nowMs });
+  assert.equal(history.series.length, 8);
+  assert.equal(history.series.find(s => s.key === 'Other').total, 44 * 45 / 2 * 200);
+  assert.equal(topChats.length, 50);
+  assert.equal(topChats[0].id, id(51));
+  assert.equal(topChats.at(-1).id, id(2));
+});
+
+test('usageAnalytics is opt-in for legacy configs, accepts only boolean settings and changes the bundle version', t => {
+  const dir = tempDir(t);
+  assert.equal(JSON.parse(fs.readFileSync(new URL('../user/config.json', import.meta.url))).modules.usageAnalytics, false);
+  const ctrl = createBundleController({ userDir: dir, hasSqlite: false });
+  ctrl.rebuildBundleIfNeeded(true);
+  const initial = ctrl.getState();
+  assert.equal(initial.activeConfig.modules.usageAnalytics, false);
+  const base = { modules: { theme: true, usageAnalytics: false } };
+  assert.deepEqual(sanitizeConfigPatch(base, { modules: { usageAnalytics: 'true' } }), base);
+  assert.deepEqual(sanitizeConfigPatch(base, { modules: { usageAnalytics: true } }).modules,
+    { theme: true, usageAnalytics: true });
+  assert.equal(ctrl.updateUserConfig({ modules: { usageAnalytics: true } }).ok, true);
+  const enabled = ctrl.getState();
+  assert.equal(enabled.activeConfig.modules.usageAnalytics, true);
+  assert.notEqual(enabled.cachedPatchVersion, initial.cachedPatchVersion);
+  assert.equal(ctrl.updateUserConfig({ modules: { usageAnalytics: false } }).ok, true);
+  assert.equal(ctrl.getState().activeConfig.modules.usageAnalytics, false);
+});
+
+test('analytics CDP binding replies to disabled requests immediately and forwards enabled queries to the host endpoint', async t => {
+  const dir = tempDir(t);
+  const portFile = path.join(dir, 'DevToolsActivePort');
+  fs.writeFileSync(portFile, '56789\n');
+  const host = { id: 'analytics-host', type: 'page', title: 'Antigravity',
+    url: 'http://127.0.0.1:56789/c/chat', webSocketDebuggerUrl: 'ws://localhost/host' };
+  // Keep target discovery and CDP traffic in-process.
+  t.mock.method(http, 'get', (_opts, callback) => {
+    const req = new EventEmitter();
+    queueMicrotask(() => {
+      const res = new EventEmitter();
+      callback(res);
+      res.emit('data', JSON.stringify([host]));
+      res.emit('end');
+    });
+    return req;
+  });
+
+  let socket;
+  const replies = [];
+  const binding = '__agRequestUsageAnalytics';
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    bindings = [];
+    constructor() {
+      super();
+      socket = this;
+      queueMicrotask(() => this.dispatchEvent(new Event('open')));
+    }
+    send(raw) {
+      const { id, method, params } = JSON.parse(raw);
+      if (method === 'Runtime.addBinding') this.bindings.push(params.name);
+      let result = {};
+      if (method === 'Runtime.evaluate') {
+        if (params.expression.includes('window.__ag_on_usage_analytics')) {
+          assert.doesNotMatch(params.expression, /[\u2028\u2029]/);
+          vm.runInNewContext(params.expression, { window: {
+            __ag_on_usage_analytics: (id, value) => replies.push([id, JSON.parse(JSON.stringify(value))])
+          } });
+        }
+        result = { result: { value: true } };
+      }
+      if (method === 'Page.addScriptToEvaluateOnNewDocument') result = { identifier: 'inject' };
+      queueMicrotask(() => this.message({ id, result }));
+    }
+    message(msg) {
+      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(msg) }));
+    }
+    request(payload) {
+      this.message({ method: 'Runtime.bindingCalled', params: { name: binding, payload: JSON.stringify(payload) } });
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  const original = globalThis.WebSocket;
+  globalThis.WebSocket = FakeSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  const config = { enabled: true, allowedOrigins: ['http://127.0.0.1'], modules: { usageAnalytics: false },
+    endpoints: [{ channel: 'stable', conversationsDir: dir, portFile, channelInstalled: true }] };
+  const bundleCtrl = { rebuildBundleIfNeeded: () => false, getState: () => ({
+    activeConfig: config, cachedPatchVersion: 'usage-test', cachedInjectScript: 'true'
+  }) };
+  const invocations = [];
+  const liveReader = { async getUsageAnalytics(directory, req) {
+    invocations.push([directory, req]);
+    return { ok: true, sqliteAvailable: true, result: 'workspace\u2028with\u2029separator' };
+  } };
+  for (const usageAnalyticsReader of [null, liveReader]) {
+    config.enabled = true;
+    config.modules.usageAnalytics = false;
+    const manager = createCdpManager({ bundleCtrl, usageAnalyticsReader, hasSqlite: () => true,
+      metricsReader: { parseConversationMetrics: () => null }, runOnce: true, safeMode: true });
+    try {
+      await manager.sync();
+      assert.ok(socket.bindings.includes(binding));
+      socket.request({ reqId: 'off' });
+      assert.deepEqual(replies.pop(), ['off', { ok: false, sqliteAvailable: !!usageAnalyticsReader, error: 'disabled' }]);
+      assert.equal(invocations.length, 0);
+      if (usageAnalyticsReader) {
+        config.modules.usageAnalytics = true;
+        config.enabled = false;
+        socket.request({ reqId: 'globally-off' });
+        assert.equal(replies.pop()[1].error, 'disabled');
+        assert.equal(invocations.length, 0);
+        config.enabled = true;
+        const req = { reqId: 'live\u2028request', days: 90, chatScope: 'all', metric: 'durSec' };
+        socket.request(req);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(invocations, [[dir, req]]);
+        assert.deepEqual(replies.pop(), [req.reqId, { ok: true, sqliteAvailable: true, result: 'workspace\u2028with\u2029separator' }]);
+      }
+    } finally {
+      manager.closeAll();
+    }
+  }
+});
+
+test('the in-memory cache sees main-file changes and attributes older databases without timestamps to their local modification day', async t => {
+  const dir = tempDir(t);
+  const file = createDb(dir, id(1), { rows: [generation(0)] });
+  const historical = new Date(localNoon(25));
+  fs.utimesSync(file, historical, historical);
+  const query = reader().getUsageAnalytics;
+  const [cold, warm] = await Promise.all([query(dir, { nowMs }), query(dir, { nowMs })]);
+  assert.equal(cold.history.days.find(d => d.date === '2026-11-25').total, 200);
+  assert.equal(cold.scanStats.parsedDbs, 1);
+  assert.equal(warm.scanStats.cachedDbs, 1);
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare('INSERT INTO gen_metadata VALUES (1, ?)').run(generation(0, '', 2));
+  } finally {
+    db.close();
+  }
+  const nextDay = new Date(localNoon(26));
+  fs.utimesSync(file, nextDay, nextDay);
+  const changed = await query(dir, { nowMs });
+  assert.equal(changed.scanStats.parsedDbs, 1);
+  assert.equal(changed.history.days.find(d => d.date === '2026-11-26').total, 600);
+  assert.deepEqual(fs.readdirSync(dir), [id(1) + '.db']);
+});
+
+test('unusable persistent cache files are rebuilt and effort tags survive decoding and serialization', async t => {
+  const dir = tempDir(t);
+  const cache = path.join(dir, 'usage-cache.json');
+  const tags = ['High', 'Medium', 'Low', 'Minimal', 'Extra High', 'XHigh', 'Other'];
+  createDb(dir, id(1), { created: nowMs, rows: tags.map(tag => generation(0, 'M (' + tag + ')')) });
+  for (const invalid of ['{', '{"version":0,"entries":{}}']) {
+    fs.writeFileSync(cache, invalid);
+    const { scanStats, topChats } = await reader(cache).getUsageAnalytics(dir, { nowMs });
+    assert.equal(scanStats.parsedDbs, 1);
+    const efforts = Object.fromEntries(Object.entries(topChats[0].byEffort).map(([key, row]) => [key, row.calls]));
+    assert.deepEqual(efforts, { high: 1, medium: 1, low: 1, minimal: 1, xhigh: 2, standard: 1 });
+    assert.equal(JSON.parse(fs.readFileSync(cache)).version, 1);
+  }
+});

@@ -440,7 +440,7 @@
     if (typeof document === 'undefined' || !document.body) return;
     const SIDEBAR_ON = MODULES.quotaSidebar !== false;
     const PANEL_ON = MODULES.quota !== false && MODULES.metrics !== false;
-    if (!SIDEBAR_ON && !PANEL_ON) {
+    if (!SIDEBAR_ON && !PANEL_ON && !MODULES.usageAnalytics) {
       cleanupQuotaDom();
       return;
     }
@@ -489,6 +489,8 @@
       let lastFetchAt = 0;
       let lastForceFetchAt = 0;
       let lastGroups = null;
+      let snapshotAt = 0;
+      window.__ag_get_quota_snapshot = () => ({ groups: lastGroups || [], fetchedAtMs: snapshotAt });
       let lastModelLabel = '';
       let fetchTimer = null;
       let tickTimer = null;
@@ -600,7 +602,11 @@
         }
       }
 
-      function onQuotaClick() {
+      function onQuotaClick(event) {
+        if (event?.target?.closest?.('#ag-quota-analytics')) {
+          window.__ag_open_usage_analytics?.('analytics');
+          return;
+        }
         if (disposed) return;
         void fetchQuota(true, { manual: true });
       }
@@ -1103,7 +1109,9 @@
         el.setAttribute('data-style', currentStyle);
         el.setAttribute('data-ostyle', otherStyle);
         el.setAttribute('title', isZh ? '点击立即刷新额度' : 'Click to refresh quota');
-        el.innerHTML = buildMainQuotaHtml(lastGroups, activeIdx, currentStyle, otherStyle, modelLabel, isZh, nowMs);
+        el.innerHTML = buildMainQuotaHtml(lastGroups, activeIdx, currentStyle, otherStyle, modelLabel, isZh, nowMs) +
+          (MODULES.usageAnalytics ? '<div id="ag-quota-popover"><button type="button" id="ag-quota-analytics">' +
+            (isZh ? '用量分析 ↗' : 'Analytics ↗') + '</button></div>' : '');
       }
 
       window.__ag_set_quota_style = (nextStyle) => {
@@ -1130,6 +1138,10 @@
         lastFetchAt = nowMs;
         if (groups.length > 0) {
           lastGroups = groups;
+          snapshotAt = nowMs;
+          if (MODULES.usageAnalytics && typeof CustomEvent === 'function') {
+            document.dispatchEvent(new CustomEvent('ag-quota-updated'));
+          }
           renderQuota();
           return true;
         }
@@ -1268,6 +1280,8 @@
         }, 120);
       };
 
+      const refreshSnapshot = () => { void fetchQuota(true, { manual: true }); };
+      if (MODULES.usageAnalytics) document.addEventListener('ag-quota-refresh', refreshSnapshot);
       document.addEventListener('visibilitychange', onWake);
       window.addEventListener('focus', onWake);
       document.addEventListener('click', onDocClick, true);
@@ -1307,11 +1321,12 @@
               observer.disconnect();
             } catch {}
           }
+          if (MODULES.usageAnalytics) document.removeEventListener('ag-quota-refresh', refreshSnapshot);
           document.removeEventListener('visibilitychange', onWake);
           window.removeEventListener('focus', onWake);
           document.removeEventListener('click', onDocClick, true);
           window.removeEventListener('popstate', onDocClick);
-          for (const k of ['__ag_set_quota_style', '__ag_set_quota_other_style', '__ag_quota_decorate_tt']) {
+          for (const k of ['__ag_get_quota_snapshot', '__ag_set_quota_style', '__ag_set_quota_other_style', '__ag_quota_decorate_tt']) {
             try {
               delete window[k];
             } catch {
