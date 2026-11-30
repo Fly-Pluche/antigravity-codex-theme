@@ -1,6 +1,6 @@
 {
   "name": "antigravity-codex-theme",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "minNodeVersion": "22.13.0",
   "fullMetricsNodeVersion": "22.13.0",
   "files": {
@@ -13,8 +13,8 @@
       "bytes": 10497
     },
     "daemon/cdp-bridge.mjs": {
-      "sha256": "b0cacbb163e84d771646ce523ce4a8f7012de02338bc44d100f588d5704587af",
-      "bytes": 62383
+      "sha256": "0655199e565edc490dc1e8b0a1bbedca312e0b4ba587381b416e9b3e941bb7ff",
+      "bytes": 63128
     },
     "daemon/cdp-relaunch.mjs": {
       "sha256": "a26fbdc61ea7ec95871e1d7ce1b25b78c3ecfcdbcc677cadbd3d59108897d8e3",
@@ -25,7 +25,7 @@
       "bytes": 2123
     },
     "daemon/paths.mjs": {
-      "sha256": "77c0dfc85fc861db5221bbe67af77a12bc03eeaf828762300b921d17858b0ec7",
+      "sha256": "01864a5696455482f124f05c9199b3b833307d82f997451bb688556fa81079de",
       "bytes": 28463
     },
     "daemon/prompt-suggest.mjs": {
@@ -57,12 +57,12 @@
       "bytes": 129327
     },
     "installer/cdp-launch.mjs": {
-      "sha256": "bcc840f0eacef6001690c3cedd0c9e1f89daacdd6fc6caf64f422a2b19836e58",
+      "sha256": "afd30ebbfbc3c21e8e17223edd537abd5dc853602fe363f596a6f572951d3211",
       "bytes": 28826
     },
     "installer/env.mjs": {
-      "sha256": "0b9394917e972869bce0911340f30242227987850e7e4b5658f306fe123536e2",
-      "bytes": 12591
+      "sha256": "a3b1d58fa66d045e8299187f895c6003ba6e22ebb9420cff563df77830bca15d",
+      "bytes": 13514
     },
     "installer/features.mjs": {
       "sha256": "3e9db64b6917d27a69b1f6d0e8fcb2f1403d6d540ffd70a7e89194b4d5479d8e",
@@ -77,7 +77,7 @@
       "bytes": 21703
     },
     "runtime/00-head.js": {
-      "sha256": "3737b3f473910569c73962f99c9a739e19c5776bdc911609bebc478e0d51efbb",
+      "sha256": "3039f7d67aec7049672e0a2f9693c19d6c8df9b4dd737065e22ccc7b7a6b8734",
       "bytes": 20638
     },
     "runtime/10-guards.js": {
@@ -101,8 +101,8 @@
       "bytes": 71248
     },
     "runtime/55-quota-ui.js": {
-      "sha256": "d473d09be168669434ba6c3185629dd627658e3ed5832eebafd5735355e14f0e",
-      "bytes": 47060
+      "sha256": "3a5b0d751bdf20aa3a2f1be4cb05705dfc7dbb8daaddc3e79723729cc5df78d6",
+      "bytes": 47828
     },
     "runtime/60-i18n-engine.js": {
       "sha256": "7d187cf28204eebaa9f06dd6b4d4e37af5457ca5205d49668d322271a84dfb1f",

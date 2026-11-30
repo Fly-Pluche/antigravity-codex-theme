@@ -367,6 +367,7 @@ export function createCdpManager({
   metricsReader,
   promptSuggester = null,
   activityPreviewReader = null,
+  cdpRelaunchCtrl: customRelaunchCtrl = null,
   hasSqlite,
   runOnce = false,
   safeMode = false,
@@ -380,7 +381,7 @@ export function createCdpManager({
   const skippedNonHostTargets = new Map();
   const targetMetaMap = new Map();
   const targetThemeModes = new Map();
-  const cdpRelaunchCtrl = createCdpRelaunchController();
+  const cdpRelaunchCtrl = customRelaunchCtrl || createCdpRelaunchController();
   const sshRemoteCtrl = createSshRemoteController();
   let isSyncing = false;
   let superseded = false;
@@ -1365,6 +1366,7 @@ export function createCdpManager({
       const activeTargetIds = new Set();
       const seenRawTargetIds = new Set();
       const reachableChannels = new Set();
+      const fallbackProbedEndpoints = [];
       const pendingPages = [];
       const pendingIframes = [];
       const probedPorts = new Set();
@@ -1372,6 +1374,7 @@ export function createCdpManager({
       for (const endpoint of activeConfig.endpoints) {
         const port = readPortFromFile(endpoint.portFile);
         let targets = [];
+        let usedFallbackPort = false;
         if (port && !probedPorts.has(port)) {
           probedPorts.add(port);
           targets = await fetchTargetsFromPort(port);
@@ -1384,15 +1387,18 @@ export function createCdpManager({
           (runOnce || nowMs >= (fallbackBackoffUntil.get(endpoint.fallbackPort) || 0))
         ) {
           probedPorts.add(endpoint.fallbackPort);
+          usedFallbackPort = true;
           targets = await fetchTargetsFromPort(endpoint.fallbackPort);
           if (targets.length === 0) {
             fallbackBackoffUntil.set(endpoint.fallbackPort, nowMs + 10000);
-          } else {
-            fallbackBackoffUntil.delete(endpoint.fallbackPort);
           }
         }
         if (targets.length === 0) continue;
-        reachableChannels.add(endpoint.channel);
+        if (!usedFallbackPort) {
+          reachableChannels.add(endpoint.channel);
+        } else {
+          fallbackProbedEndpoints.push(endpoint);
+        }
 
         for (const t of targets) {
           if (!t?.id) continue;
@@ -1468,7 +1474,22 @@ export function createCdpManager({
         }
       }
 
-      if (pendingPages.length === 0 && attachedTargets.size === 0) {
+      const confirmedHostChannels = new Set();
+      for (const entry of attachedTargets.values()) {
+        if (entry.hostConfirmed && entry.endpoint?.channel) {
+          confirmedHostChannels.add(entry.endpoint.channel);
+          reachableChannels.add(entry.endpoint.channel);
+        }
+      }
+      for (const ep of fallbackProbedEndpoints) {
+        if (confirmedHostChannels.has(ep.channel)) {
+          fallbackBackoffUntil.delete(ep.fallbackPort);
+        } else {
+          fallbackBackoffUntil.set(ep.fallbackPort, nowMs + 10000);
+        }
+      }
+
+      if (attachedTargets.size === 0) {
         const relaunched = cdpRelaunchCtrl.maybeAutoRelaunchColdStartWithoutCdp({
           activeConfig,
           safeMode,
