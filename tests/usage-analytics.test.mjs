@@ -186,7 +186,7 @@ test('calendar windows, previous periods, day pin and all-time scope keep chat c
 
 test('cache survives restart, skips unchanged and empty DBs, reparses WAL changes and prunes removed files', async t => {
   const dir = tempDir(t);
-  const cache = path.join(dir, 'cache.json');
+  const cache = path.join(dir, 'private-cache', 'cache.json');
   const dbFile = createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
   createDb(dir, id(2));
   createDb(dir, 'not-a-uuid');
@@ -210,6 +210,10 @@ test('cache survives restart, skips unchanged and empty DBs, reparses WAL change
   assert.equal(opens.length, 2);
   assert.ok(opens.every(o => o.opts.readOnly && o.opts.timeout === 150));
   assert.ok(fs.existsSync(cache));
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.dirname(cache)).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(cache).mode & 0o777, 0o600);
+  }
   assert.equal((await query(first)).scanStats.cachedDbs, 2);
   const restart = reader(cache, CountedDb);
   assert.equal((await query(restart)).scanStats.cachedDbs, 2);
@@ -228,6 +232,25 @@ test('cache survives restart, skips unchanged and empty DBs, reparses WAL change
   fs.unlinkSync(path.join(dir, id(2) + '.db'));
   assert.equal((await query(restart)).scanStats.totalDbs, 1);
   assert.ok(!fs.readFileSync(cache, 'utf8').includes(id(2)));
+});
+
+test('step-only chats contribute daily activity without inventing generation usage', async t => {
+  const dir = tempDir(t);
+  createDb(dir, id(1), { created: localNoon(29), steps: [
+    [0, 14, nowMs], [1, 15, null], [2, 17, nowMs]
+  ] });
+  const { kpis, topChats, history } = await reader().getUsageAnalytics(dir, { nowMs });
+  for (const record of [kpis, topChats[0]]) {
+    assert.equal(record.userTurns, 1);
+    assert.equal(record.errorSteps, 1);
+    assert.equal(record.modelSteps, 1);
+    assert.equal(record.calls, 0);
+    assert.equal(record.totalTok, 0);
+  }
+  assert.equal(topChats[0].id, id(1));
+  assert.equal(kpis.activeChats, 1);
+  assert.equal(history.days.at(-1).detail.chats, 1);
+  assert.equal(history.days.at(-2).detail.chats, 1);
 });
 
 test('missing SQLite yields a usable empty analytics response', async t => {
@@ -406,7 +429,7 @@ test('unusable persistent cache files are rebuilt and effort tags survive decodi
     assert.equal(scanStats.parsedDbs, 1);
     const efforts = Object.fromEntries(Object.entries(topChats[0].byEffort).map(([key, row]) => [key, row.calls]));
     assert.deepEqual(efforts, { high: 1, medium: 1, low: 1, minimal: 1, xhigh: 2, standard: 1 });
-    assert.equal(JSON.parse(fs.readFileSync(cache)).version, 2);
+    assert.equal(JSON.parse(fs.readFileSync(cache)).version, CACHE_SCHEMA_VERSION);
   }
 });
 
@@ -500,20 +523,19 @@ test('unique swarm usage rolls into the owner even on days when only descendants
   }
 });
 
-test('v1 cache with a matching timezone and file signature is rebuilt into schema v2', async t => {
+test('older cache with a matching timezone and file signature is rebuilt into current schema', async t => {
   const dir = tempDir(t);
   const cache = path.join(dir, 'cache.json');
   const file = createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
   await reader(cache).getUsageAnalytics(dir, { nowMs });
   const saved = JSON.parse(fs.readFileSync(cache));
-  saved.version = 1;
+  saved.version = CACHE_SCHEMA_VERSION - 1;
   saved.entries[file] = { sig: saved.entries[file].sig, empty: true };
   fs.writeFileSync(cache, JSON.stringify(saved));
   const result = await reader(cache).getUsageAnalytics(dir, { nowMs });
-  assert.equal(CACHE_SCHEMA_VERSION, 2);
   assert.equal(result.scanStats.parsedDbs, 1);
   assert.equal(result.kpis.totalTok, 200);
-  assert.equal(JSON.parse(fs.readFileSync(cache)).version, 2);
+  assert.equal(JSON.parse(fs.readFileSync(cache)).version, CACHE_SCHEMA_VERSION);
 });
 
 test('title fallback skips copied prompts, IDs, system messages and paths, then limits the first user line', async t => {

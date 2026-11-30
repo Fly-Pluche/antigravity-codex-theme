@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToDaemon } from 'node:timers/promises';
 import { extractStepStartMs, parseGenMetadataRow, parseProto } from './protobuf.mjs';
 
-export const CACHE_SCHEMA_VERSION = 2;
+export const CACHE_SCHEMA_VERSION = 3;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_FIELDS = ['inTok', 'cacheRead', 'cacheWrite', 'outTok'];
 const MODEL_FIELDS = [...TOKEN_FIELDS, 'thinkTok', 'respTok', 'totalTok', 'effectiveTok', 'calls', 'durSec', 'errCount'];
@@ -120,8 +120,6 @@ function readRollup(db, sig, mtimeMs, selfId, presentIds) {
     parentCascadeId: stringField(proto, 5).toLowerCase(), rootCascadeId, subagentKind: proto.get(17) || 0,
     parentRefs, dedupCutoffStepIdx, fallbackTitle };
   const rows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').iterate();
-  const first = rows.next();
-  if (first.done) return { ...identity, empty: true, lastActiveMs: createdMs };
   const totals = blankTotals();
   const daily = dict();
   const byModel = dict();
@@ -142,8 +140,8 @@ function readRollup(db, sig, mtimeMs, selfId, presentIds) {
     day.lastActiveMs = Math.max(day.lastActiveMs || 0, ms);
     return day;
   }
-  for (let item = first; !item.done; item = rows.next()) {
-    const p = parseGenMetadataRow(item.value);
+  for (const row of rows) {
+    const p = parseGenMetadataRow(row);
     if (p.maxStepIdx >= 0 && p.maxStepIdx <= dedupCutoffStepIdx) continue;
     if (!p.ctx && !p.outTok && !p.totDur) continue;
     const day = dayAt(timestampAt(stepTimes, p.maxStepIdx, createdMs));
@@ -158,13 +156,13 @@ function readRollup(db, sig, mtimeMs, selfId, presentIds) {
     for (const group of [byModel, day.byModel]) addSeries(group, model, data, MODEL_FIELDS);
     for (const group of [byEffort, day.byEffort]) addSeries(group, effort, data, EFFORT_FIELDS);
   }
-  // Attribute activity to the step's own date even in chats spanning several windows.
-  for (const [, ms] of stepTimes) dayAt(ms).modelSteps++;
-  for (const row of db.prepare('SELECT idx, step_type, metadata FROM steps WHERE step_type IN (14, 17, 23, 101, 132) AND idx > ?').iterate(dedupCutoffStepIdx)) {
+  // Attribute each step to its timestamp, falling back to nearby model activity.
+  for (const row of db.prepare('SELECT idx, step_type, metadata FROM steps WHERE step_type IN (14, 15, 17, 23, 101, 132) AND idx > ?').iterate(dedupCutoffStepIdx)) {
     const ms = extractStepStartMs(row.metadata) || timestampAt(stepTimes, row.idx, createdMs);
     dayAt(ms)[STEP_NAMES[row.step_type]]++;
   }
-  return { ...identity, lastActiveMs: lastActiveMs || createdMs, ...counts, totals, byModel, byEffort, daily };
+  if (!lastActiveMs) return { ...identity, empty: true, lastActiveMs: createdMs };
+  return { ...identity, lastActiveMs, ...counts, totals, byModel, byEffort, daily };
 }
 
 function calendarWindow(nowMs, days, offsetDays) {
@@ -341,6 +339,7 @@ export function createUsageAnalyticsReader({ getDatabaseSync, cacheFile = null }
     if (!dirty || !cacheFile) return;
     const temp = cacheFile + '.' + randomUUID() + '.tmp';
     try {
+      fs.mkdirSync(path.dirname(cacheFile), { recursive: true, mode: 0o700 });
       fs.writeFileSync(temp, JSON.stringify({ version: CACHE_SCHEMA_VERSION, timezone: cacheTimezone,
         entries: Object.fromEntries(entries) }), { mode: 0o600, flag: 'wx' });
       fs.renameSync(temp, cacheFile);

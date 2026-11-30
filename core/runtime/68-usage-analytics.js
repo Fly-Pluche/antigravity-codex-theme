@@ -392,6 +392,7 @@
         try { subTab = window.sessionStorage.getItem('ag-usage-analytics-tab'); } catch {}
       }
       tab = subTab === 'overview' ? subTab : 'analytics';
+      if (tab === 'overview') window.__ag_load_overview_quota?.();
       try { window.sessionStorage.setItem('ag-usage-analytics-tab', tab); } catch {}
       return refresh();
     }

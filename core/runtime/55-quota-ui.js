@@ -441,7 +441,8 @@
     if (typeof document === 'undefined' || !document.body) return;
     const SIDEBAR_ON = MODULES.quotaSidebar !== false;
     const PANEL_ON = MODULES.quota !== false && MODULES.metrics !== false;
-    if (!SIDEBAR_ON && !PANEL_ON && !MODULES.usageAnalytics) {
+    const overviewOnly = !SIDEBAR_ON && !PANEL_ON;
+    if (overviewOnly && !MODULES.usageAnalytics) {
       cleanupQuotaDom();
       return;
     }
@@ -566,7 +567,7 @@
 
       function findCloudCodeService() {
         if (cachedService && typeof cachedService.retrieveUserQuotaSummary === 'function') {
-          tapCloudCodeService(cachedService);
+          if (!overviewOnly) tapCloudCodeService(cachedService);
           return cachedService;
         }
         try {
@@ -586,7 +587,7 @@
               const svc = c && c.cloudCodeService;
               if (svc && typeof svc.retrieveUserQuotaSummary === 'function') {
                 cachedService = svc;
-                tapCloudCodeService(svc);
+                if (!overviewOnly) tapCloudCodeService(svc);
                 return svc;
               }
             }
@@ -1080,6 +1081,20 @@
         } catch {}
       }
 
+      // When only Analytics is enabled, read quota on entry to Overview or explicit refresh.
+      if (overviewOnly) {
+        window.__ag_load_overview_quota = () => { void fetchQuota(true); };
+        const refreshOverview = () => { void fetchQuota(true, { manual: true }); };
+        document.addEventListener('ag-quota-refresh', refreshOverview);
+        window.__ag_cleanup_fns.push(() => {
+          disposed = true;
+          document.removeEventListener('ag-quota-refresh', refreshOverview);
+          delete window.__ag_load_overview_quota;
+          delete window.__ag_get_quota_snapshot;
+        });
+        return;
+      }
+
       window.__ag_quota_decorate_tt = decorateTelemetryTooltip;
 
       function refreshTelemetryFooter() {
@@ -1143,7 +1158,7 @@
           if (MODULES.usageAnalytics && typeof CustomEvent === 'function') {
             document.dispatchEvent(new CustomEvent('ag-quota-updated'));
           }
-          renderQuota();
+          if (!overviewOnly) renderQuota();
           return true;
         }
         return false;

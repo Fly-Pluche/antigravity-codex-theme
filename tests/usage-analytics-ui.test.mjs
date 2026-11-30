@@ -290,6 +290,30 @@ test('quota snapshot and one-click shortcut open Analytics from a closed Setting
   assert.equal(h.sandbox.__ag_get_quota_snapshot,undefined);
 });
 
+test('analytics-only quota stays idle until Overview is shown and never installs background monitoring', async t => {
+  const h = harness();
+  Object.assign(h.sandbox.MODULES, { quota: false, quotaSidebar: false });
+  const svc = h.toolbar.__reactFiber$fixture.memoizedProps.value.core.cloudCodeService;
+  const read = t.mock.method(svc, 'retrieveUserQuotaSummary');
+  h.load('55-quota-ui.js');
+  h.load('68-usage-analytics.js');
+  h.run('mountQuotaUi()');
+  assert.equal(h.observers.size + h.timers.size + h.windowEvents.listeners.length, 0);
+  assert.deepEqual(h.document.listeners.map(l => l.type), ['ag-quota-refresh']);
+  h.run('mountUsageAnalytics()');
+  h.sandbox.__ag_open_usage_analytics('analytics');
+  assert.equal(read.mock.callCount(), 0);
+  h.sandbox.__ag_open_usage_analytics('overview');
+  await flush();
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(h.sandbox.__ag_get_quota_snapshot().groups[0].fiveHour.pct, 42);
+  assert.equal(svc.retrieveUserQuotaSummary, read);
+  h.cleanup();
+  assert.equal(h.sandbox.__ag_load_overview_quota, undefined);
+  assert.equal(h.sandbox.__ag_get_quota_snapshot, undefined);
+  assert.equal(h.observers.size + h.timers.size + h.document.listeners.length, 0);
+});
+
 test('percentage helper, Redux titles, workspace enrichment and fallback', () => {
   const h = harness();
   h.load('68-usage-analytics.js');

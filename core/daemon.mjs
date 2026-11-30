@@ -87,7 +87,7 @@ const activityPreviewReader = activityPreviewsMod
 const usageAnalyticsReader = usageAnalyticsMod
   ? usageAnalyticsMod.createUsageAnalyticsReader({
       getDatabaseSync: () => DatabaseSync,
-      cacheFile: path.join(os.tmpdir(), 'antigravity-codex-usage-analytics-cache.json')
+      cacheFile: path.join(os.homedir(), '.gemini', 'antigravity', 'cache', 'codex-theme', 'usage-analytics.json')
     })
   : null;
 
