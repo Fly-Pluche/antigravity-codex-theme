@@ -20,6 +20,7 @@ class Element {
     this.dataset = {};
     this.classList = { contains: k => this.className.split(' ').includes(k), toggle() {}, add() {}, remove() {} };
   }
+  getBoundingClientRect() { return { left: 20, top: 20, right: 100, bottom: 100, width: 80, height: 80 }; }
   get firstElementChild() { return this.children[0]; }
   get lastElementChild() { return this.children.at(-1); }
   get nextElementSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1]; }
@@ -382,4 +383,69 @@ test('top chats can be paged, sorted and filtered by workspace or title', async 
   setControl('breakdown', 'select', 'project', 'change');
   assert.equal(h.requests.at(-1).breakdown, 'project');
   h.cleanup();
+});
+
+test('Top chats preserves escaped fallback titles, workspace labels and descendant details', async () => {
+  const h = harness();
+  const page = result();
+  delete h.state.trajectorySummaries.summaries[chatId].title;
+  delete h.state.trajectorySummaries.summaries[chatId].summary;
+  Object.assign(page.topChats[0], { fallbackTitle: 'Review <patch>', subagentCount: 2, subagentTok: 85,
+    peakCtxPct: 100.1, peakCtxTokens: 512500, peakCtxLimit: 512000 });
+  Object.assign(page.kpis, { activeSubagents: 2, peakCtxPct: 100.1 });
+  h.load('68-usage-analytics.js');
+  h.run('mountUsageAnalytics()');
+  h.sandbox.__ag_open_usage_analytics('analytics');
+  h.sandbox.__ag_on_usage_analytics(h.requests.at(-1).reqId, page);
+  await flush();
+  const pane = h.document.getElementById('ag-analytics-pane');
+  assert.match(pane.innerHTML, /class="ag-ua-chat-title"[^>]*title="Review &lt;patch&gt;"[^>]*>Review &lt;patch&gt;<\/span><small class="ag-ua-workspace"[^>]*>Moonshot/);
+  assert.match(pane.innerHTML, /2 subagents/);
+  assert.match(pane.innerHTML, /Peak 100%/);
+  control(pane, 'data-ua-action', 'expand', chatId);
+  assert.match(pane.innerHTML, /2 subagents[^<]*85/i);
+  assert.match(pane.innerHTML, /Peak context 100% \(512.5K\/512K\)/i);
+  assert.doesNotMatch(pane.innerHTML, /100\.1%/);
+  h.cleanup();
+});
+
+test('chart ceiling uses three clean tick intervals and covers all bars', () => {
+  const h = harness();
+  h.load('68-usage-analytics.js');
+  for (const [value, expected] of [[1146300000, 1200000000], [59000000, 60000000], [60000000, 60000000]]) {
+    assert.equal(h.sandbox.niceChartCeiling(value), expected);
+  }
+  for (const value of [0, 1, 2, 31, 9999, 7000000001]) {
+    assert.ok(h.sandbox.niceChartCeiling(value) >= value);
+  }
+});
+
+test('day tooltip appears immediately for pointer and keyboard and releases its DOM on cleanup', async () => {
+  const h = harness();
+  h.load('68-usage-analytics.js');
+  h.run('mountUsageAnalytics()');
+  h.sandbox.__ag_open_usage_analytics('analytics');
+  h.sandbox.__ag_on_usage_analytics(h.requests.at(-1).reqId, result());
+  await flush();
+  const pane = h.document.getElementById('ag-analytics-pane');
+  const bar = new Element('g');
+  bar.setAttribute('data-ua-action', 'day');
+  bar.setAttribute('data-ua-value', day);
+  const path = bar.appendChild(new Element('path'));
+  pane.appendChild(bar);
+  path.dispatch('pointerover');
+  const tooltip = () => h.document.getElementById('ag-ua-tooltip');
+  assert.equal(tooltip()?.getAttribute('role'), 'tooltip');
+  for (const expected of ['29', '120', 'Neon', '100', 'Flash', '20', '66.7%']) {
+    assert.ok(tooltip().innerHTML.includes(expected), expected);
+  }
+  path.dispatch('pointerout');
+  assert.equal(tooltip(), null);
+  bar.dispatch('focusin');
+  assert.ok(tooltip());
+  bar.dispatch('focusout');
+  assert.equal(tooltip(), null);
+  bar.dispatch('focusin');
+  h.cleanup();
+  assert.equal(tooltip(), null);
 });

@@ -4,6 +4,20 @@
     return value > 0 && value < 0.1 ? '<0.1%' : value.toFixed(1).replace(/\.0$/, '') + '%';
   }
 
+  function niceChartCeiling(rawMax, metric) {
+    if (!Number.isFinite(rawMax) || rawMax <= 0) return 3;
+    const targetStep = rawMax / 3;
+    if (metric === 'durSec') {
+      const seconds = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400];
+      const timeStep = seconds.find(step => step >= targetStep);
+      return timeStep ? timeStep * 3 : niceChartCeiling(rawMax / 86400) * 86400;
+    }
+    const scale = 10 ** Math.floor(Math.log10(targetStep));
+    const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(n => n * scale)
+      .find(n => n >= targetStep && (!['calls', 'totalTok', 'effectiveTok'].includes(metric) || Number.isInteger(n)));
+    return 3 * (step ?? Math.ceil(targetStep));
+  }
+
   function findUsageAnalyticsContext() {
     const result = { store: null, router: null };
     for (const selector of ['[data-testid="conversation-list-sidebar"]', '[data-testid="conversation-row-sidebar"]', '[data-testid="settings-sidebar"]', 'body']) {
@@ -45,7 +59,8 @@
       workspace = formatUsageProjectLabel(projectId, isZh);
     }
     return {
-      title: String(summary?.annotations?.title || summary?.summary || summary?.title || '').trim() || untitled,
+      title: [summary?.annotations?.title, summary?.summary, summary?.title, chat.fallbackTitle]
+        .find((value) => typeof value === 'string' && value.trim())?.trim() || untitled,
       workspace
     };
   }
@@ -124,9 +139,10 @@
         card(t('Total tokens', 'Token 总量'), compact(k.totalTok), t('Effective ', '有效 ') + compact(k.effectiveTok), trend) +
         card(t('Cache efficiency', '缓存效率'), usageAnalyticsShare(k.cacheHitRate), exact(k.cacheRead) + t(' tokens reused', ' 个 Token 已复用')) +
         card(t('Activity', '活动'), compact(k.activeChats) + t(' chats', ' 个对话'),
-          exact(k.userTurns) + t(' turns · ', ' 轮 · ') + exact(k.calls) + t(' calls · ', ' 次调用 · ') + exact(k.toolCalls) + t(' tools', ' 次工具调用')) +
+          exact(k.userTurns) + t(' turns · ', ' 轮 · ') + exact(k.calls) + t(' calls · ', ' 次调用 · ') + exact(k.toolCalls) + t(' tools', ' 次工具调用') +
+          (k.activeSubagents > 0 ? ' · ' + exact(k.activeSubagents) + t(k.activeSubagents === 1 ? ' subagent' : ' subagents', ' 个子代理') : '')) +
         card(t('Speed & peak context', '速度与上下文峰值'), exact(k.avgTps) + ' tok/s',
-          t('First token ', '首个 Token ') + exact(k.avgTtftSec) + t(' s · Peak ', ' 秒 · 峰值 ') + usageAnalyticsShare(k.peakCtxPct)) + '</section>';
+          t('First token ', '首个 Token ') + exact(k.avgTtftSec) + t(' s · Peak ', ' 秒 · 峰值 ') + usageAnalyticsShare(Math.min(100, num(k.peakCtxPct)))) + '</section>';
     }
     function currentStore() {
       try { return findUsageAnalyticsContext().store?.getState(); } catch { return null; }
@@ -148,7 +164,7 @@
           button('days', 30, t('Last 30 days', '最近 30 天')) + button('prev', '', t('Previous period', '上一周期')) + '</div>';
       }
       const visible = series.map((item, index) => ({ ...item, index })).filter((s) => !isolated || s.key === isolated);
-      const ceiling = Math.max(1, ...days.map((day) => visible.reduce((sum, s) => sum + num(day.breakdown[s.key]), 0)));
+      const ceiling = niceChartCeiling(Math.max(...days.map((day) => visible.reduce((sum, s) => sum + num(day.breakdown[s.key]), 0))), state.metric);
       const left = 56, top = 12, height = 132, width = 624, step = width / days.length, bar = Math.min(36, step * 0.71);
       let marks = '';
       for (let tick = 0; tick <= 3; tick++) {
@@ -161,7 +177,7 @@
         let y = top + height;
         const parts = visible.filter((s) => num(day.breakdown[s.key]) > 0);
         const input = num(day.detail.inTok) + num(day.detail.cacheRead) + num(day.detail.cacheWrite);
-        const tip = [dateLabel(day.date), ...parts.map((s) => labelForSeries(s, store) + ' · ' + metricText(day.breakdown[s.key])),
+        const tip = [dateLabel(day.date), t('Day total ', '当日总量 ') + metricText(day.total), ...parts.map((s) => labelForSeries(s, store) + ' · ' + metricText(day.breakdown[s.key])),
           t('Cache hit ', '缓存命中 ') + usageAnalyticsShare(input ? 100 * day.detail.cacheRead / input : 0)].join('\n');
         marks += '<g role="button" tabindex="0" data-ua-action="day" data-ua-value="' + esc(day.date) +
           '" aria-pressed="' + (state.selectedDay === day.date) + '" aria-label="' + esc(tip) + '"><title>' + esc(tip) +
@@ -215,11 +231,15 @@
       const tokens = [['inTok', chat.inTok], ['cacheRead', chat.cacheRead], ['cacheWrite', chat.cacheWrite],
         ['outTok', num(chat.outTok) - thinking], ['thinkTok', thinking]].map(([key, value]) => [seriesLabel(key), num(value)]);
       const metadata = [
-        t('Peak context ', '上下文峰值 ') + usageAnalyticsShare(chat.peakCtxPct) + ' (' + compact(chat.peakCtxTokens) + '/' + compact(chat.peakCtxLimit) + ')',
+        t('Peak context ', '上下文峰值 ') + usageAnalyticsShare(Math.min(100, num(chat.peakCtxPct))) + ' (' + compact(chat.peakCtxTokens) + '/' + compact(chat.peakCtxLimit) + ')',
         t('Avg first token ', '平均首个 Token ') + exact(chat.avgTtftSec) + t(' s', ' 秒'), exact(chat.avgTps) + ' tok/s',
         exact(chat.userTurns) + t(' turns', ' 轮'), exact(chat.toolCalls) + t(' tools', ' 次工具调用'),
         exact(chat.compactions) + t(' compactions', ' 次压缩')
       ];
+      if (chat.subagentCount > 0) {
+        metadata.push(t('Includes ', '含 ') + exact(chat.subagentCount) + t(chat.subagentCount === 1 ? ' subagent' : ' subagents', ' 个子代理') +
+          ' (' + compact(chat.subagentTok) + t(' tokens)', ' Token)'));
+      }
       return '<div class="ag-ua-details"><h3>' + t('Usage in this chat', '此对话的用量') + '</h3>' +
         segmentGroup(t('Models', '模型'), entries(chat.byModel)) + segmentGroup(t('Effort', '推理强度'), entries(chat.byEffort)) +
         segmentGroup(t('Tokens', 'Token 构成'), tokens) + '<small>' + esc(metadata.join(' · ')) + '</small>' +
@@ -237,7 +257,8 @@
         const pct = num(chat.cacheHitRate);
         return '<div class="ag-ua-row"><button type="button" class="ag-ua-row-main" aria-expanded="' + open +
           '" data-ua-action="expand" data-ua-value="' + esc(chat.id) + '"><span aria-hidden="true">' + (open ? '⌄' : '›') +
-          '</span><span class="ag-ua-chat-name">' + esc(title) + (workspace ? '<small class="ag-ua-workspace">' + esc(workspace) + '</small>' : '') +
+          '</span><span class="ag-ua-chat-name"><span class="ag-ua-chat-title" title="' + esc(title) + '">' + esc(title) + '</span>' +
+          (workspace ? '<small class="ag-ua-workspace">' + esc(workspace) + '</small>' : '') +
           '</span><span>' + esc(usageAnalyticsShare(chat.sharePct)) + '</span><strong>' + esc(metricText(chat[state.metric])) +
           '</strong><span class="ag-ua-cache" data-level="' + (pct >= 75 ? 'high' : pct >= 40 ? 'mid' : 'low') + '">' +
           esc(usageAnalyticsShare(pct)) + '</span></button>' + button('open', chat.id, t('Open ↗', '打开 ↗'), { cls: 'ag-ua-open' }) + '</div>' +
@@ -284,8 +305,49 @@
             }).join('') + '<small>' + esc((g.models || []).join(' · ')) + '</small></article>';
         }).join('') + '</div>') + '</section>';
     }
+    let tooltip = null, tooltipBar = null;
+    function hideTooltip() {
+      tooltipBar?.removeAttribute('aria-describedby');
+      tooltip?.remove();
+      tooltip = tooltipBar = null;
+    }
+    function showTooltip(event) {
+      const bar = event.target.closest?.('[data-ua-action="day"]');
+      if (!bar || bar === tooltipBar) return;
+      const day = result?.history?.days.find(item => item.date === bar.getAttribute('data-ua-value'));
+      if (!day) return;
+      hideTooltip();
+      const store = currentStore();
+      const rows = result.history.series.map((series, index) => {
+        const value = day.breakdown[series.key];
+        if (!value || (isolated && series.key !== isolated)) return '';
+        return '<div><i style="background:' + color(index) + '"></i><span>' + esc(labelForSeries(series, store)) +
+          '</span><b>' + esc(metricText(value)) + '</b></div>';
+      }).join('');
+      const input = num(day.detail.inTok) + num(day.detail.cacheRead) + num(day.detail.cacheWrite);
+      tooltipBar = bar;
+      tooltip = document.createElement('div');
+      tooltip.id = 'ag-ua-tooltip';
+      tooltip.setAttribute('role', 'tooltip');
+      tooltip.innerHTML = '<strong>' + esc(dateOf(day.date).toLocaleDateString(locale(), {dateStyle: 'full'})) +
+        '</strong><div>' + t('Day total', '当日总量') + '<b>' + esc(metricText(day.total)) + '</b></div>' + rows +
+        '<div>' + t('Cache hit', '缓存命中') + '<b>' + esc(usageAnalyticsShare(input ? 100 * day.detail.cacheRead / input : 0)) + '</b></div>';
+      root.appendChild(tooltip);
+      bar.setAttribute('aria-describedby', tooltip.id);
+      const bounds = root.getBoundingClientRect(), anchor = bar.getBoundingClientRect(), box = tooltip.getBoundingClientRect();
+      const x = (event.clientX ?? (anchor.left + anchor.right) / 2) - bounds.left;
+      const y = (event.clientY ?? (anchor.top + anchor.bottom) / 2) - bounds.top;
+      const left = x + 12 + box.width <= root.clientWidth ? x + 12 : x - box.width - 12;
+      const top = y + 12 + box.height <= root.clientHeight ? y + 12 : y - box.height - 12;
+      tooltip.style.left = root.scrollLeft + Math.max(0, left) + 'px';
+      tooltip.style.top = root.scrollTop + Math.max(0, top) + 'px';
+    }
+    function leaveTooltip(event) {
+      if (tooltipBar?.contains(event.target) && !(event.relatedTarget && tooltipBar.contains(event.relatedTarget))) hideTooltip();
+    }
     function render() {
       if (destroyed) return;
+      hideTooltip();
       const updated = result?.generatedAtMs ? new Date(result.generatedAtMs).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '';
       const header = '<div class="ag-ua-head"><div><h1>' + t('Usage & analytics', '用量与分析') + '</h1><p class="ag-ua-muted">' +
         t('Track model quotas and explore usage from chats on this device.', '查看模型配额，了解此设备上各对话的用量。') +
@@ -369,17 +431,20 @@
       if (rows) rows.innerHTML = rowsMarkup(currentStore());
     }
     function onKey(event) {
+      if (event.key === 'Escape' && tooltip) { hideTooltip(); event.stopPropagation(); return; }
       if ((event.key === 'Enter' || event.key === ' ') && event.target.getAttribute?.('data-ua-action') === 'day' && event.target.tagName.toLowerCase() === 'g') {
         event.preventDefault();
         onClick(event);
       }
     }
     function onQuota() { if (tab === 'overview') render(); }
-    const handlers = { click: onClick, change: onChange, input: onInput, keydown: onKey };
+    const handlers = { click: onClick, change: onChange, input: onInput, keydown: onKey,
+      pointerover: showTooltip, focusin: showTooltip, pointerout: leaveTooltip, focusout: leaveTooltip, scroll: hideTooltip };
     for (const [name, fn] of Object.entries(handlers)) root.addEventListener(name, fn);
     document.addEventListener('ag-quota-updated', onQuota);
     return { show, refresh, destroy() {
       destroyed = true; ticket++;
+      hideTooltip();
       document.removeEventListener('ag-quota-updated', onQuota);
       for (const [name, fn] of Object.entries(handlers)) root.removeEventListener(name, fn);
       root.innerHTML = '';

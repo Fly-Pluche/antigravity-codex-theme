@@ -7,7 +7,7 @@ import http from 'node:http';
 import vm from 'node:vm';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { createUsageAnalyticsReader } from '../core/daemon/usage-analytics.mjs';
+import { CACHE_SCHEMA_VERSION, createUsageAnalyticsReader } from '../core/daemon/usage-analytics.mjs';
 import { createBundleController, sanitizeConfigPatch } from '../core/daemon/paths.mjs';
 import { createCdpManager } from '../core/daemon/cdp-bridge.mjs';
 
@@ -55,7 +55,8 @@ function generation(step, name = model, units = 1) {
   ])]]);
 }
 
-function createDb(dir, dbId, { created, project = 'workspace', steps = [], rows = [] } = {}) {
+function createDb(dir, dbId, { created, project = 'workspace', steps = [], rows = [],
+  trajectoryType, root, parent, kind, refs } = {}) {
   const file = path.join(dir, dbId + '.db');
   const db = new DatabaseSync(file);
   try {
@@ -63,8 +64,18 @@ function createDb(dir, dbId, { created, project = 'workspace', steps = [], rows 
     db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);' +
       'CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);' +
       'CREATE TABLE trajectory_metadata_blob (data BLOB)');
+    if (trajectoryType !== undefined) {
+      db.exec('CREATE TABLE trajectory_meta (trajectory_type INTEGER)');
+      db.prepare('INSERT INTO trajectory_meta VALUES (?)').run(trajectoryType);
+    }
+    if (refs) {
+      db.exec('CREATE TABLE parent_references (idx INTEGER PRIMARY KEY, data BLOB)');
+      const insert = db.prepare('INSERT INTO parent_references VALUES (?, ?)');
+      refs.forEach(([ref, step], i) => insert.run(i, proto([[2, step], [6, ref]])));
+    }
     if (created) db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)')
-      .run(proto([[2, timestamp(created)], [18, project]]));
+      .run(proto([[2, timestamp(created)], [18, project], [5, parent], [6, root], [17, kind]]
+        .filter(([, value]) => value !== undefined)));
     const insertStep = db.prepare('INSERT INTO steps VALUES (?, ?, ?)');
     for (const [idx, type, ms] of steps) insertStep.run(idx, type, ms ? proto([[1, timestamp(ms)]]) : null);
     const insertRow = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
@@ -395,6 +406,141 @@ test('unusable persistent cache files are rebuilt and effort tags survive decodi
     assert.equal(scanStats.parsedDbs, 1);
     const efforts = Object.fromEntries(Object.entries(topChats[0].byEffort).map(([key, row]) => [key, row.calls]));
     assert.deepEqual(efforts, { high: 1, medium: 1, low: 1, minimal: 1, xhigh: 2, standard: 1 });
-    assert.equal(JSON.parse(fs.readFileSync(cache)).version, 1);
+    assert.equal(JSON.parse(fs.readFileSync(cache)).version, 2);
   }
+});
+
+test('snapshots contribute only post-fork generations and steps to their transitive owner', async t => {
+  const dir = tempDir(t);
+  const prefixSteps = [[0, 14, nowMs], [1, 101, nowMs], [2, 23, nowMs], [3, 17, nowMs], [4, 15, nowMs]];
+  const prefix = [generation(0), generation(4)];
+  createDb(dir, id(1), { created: nowMs, trajectoryType: 4, root: id(1), steps: prefixSteps, rows: prefix });
+  const firstDelta = generation(5, 'Snapshot (High)', 3);
+  createDb(dir, id(2), { created: nowMs, trajectoryType: 22, refs: [[id(1), 4]],
+    steps: [...prefixSteps, [5, 132, nowMs]], rows: [...prefix, firstDelta] });
+  createDb(dir, id(3), { created: nowMs, trajectoryType: 22, refs: [[id(1), 4], [id(2), 5]],
+    steps: [...prefixSteps, [5, 132, nowMs], [6, 14, nowMs]],
+    rows: [...prefix, firstDelta, generation(6, 'Snapshot (High)', 2)] });
+  createDb(dir, id(4), { created: nowMs, trajectoryType: 22, refs: [[id(1), 4]], steps: prefixSteps, rows: prefix });
+  const { kpis, topChats, history } = await reader().getUsageAnalytics(dir, { nowMs });
+  assert.deepEqual(topChats.map(c => c.id), [id(1)]);
+  const [owner] = topChats;
+  for (const record of [kpis, owner]) {
+    for (const [field, expected] of Object.entries({
+      totalTok: 1400, calls: 4, userTurns: 2, toolCalls: 2, compactions: 1, errorSteps: 1, modelSteps: 1,
+      effectiveTok: 980, inTok: 700, cacheRead: 420, cacheWrite: 70, outTok: 210,
+      thinkTok: 84, respTok: 126, durSec: 16, peakCtxTokens: 510
+    })) assert.equal(record[field], expected, field);
+  }
+  assert.equal(owner.byModel['Snapshot (High)'].totalTok, 1000);
+  assert.equal(owner.byEffort.high.calls, 2);
+  assert.equal(history.grandTotal, 1400);
+  assert.equal(history.days.at(-1).detail.chats, 1);
+  assert.equal(kpis.activeChats, 1);
+});
+
+test('type 4 forks stay independent and recompute their cutoff when referenced parents appear or disappear', async t => {
+  const dir = tempDir(t);
+  const cache = path.join(dir, 'cache.json');
+  const rows = [generation(0), generation(3), generation(6)];
+  createDb(dir, id(3), { created: nowMs, trajectoryType: 4, root: id(3),
+    refs: [[id(1), 0], [id(2), 3], [id(3), 80], ['invalid', 90]], rows });
+  const query = () => reader(cache).getUsageAnalytics(dir, { nowMs });
+  const forkTokens = result => result.topChats.find(chat => chat.id === id(3)).totalTok;
+  assert.equal(forkTokens(await query()), 600);
+  createDb(dir, id(1), { created: nowMs, trajectoryType: 4, rows: rows.slice(0, 1) });
+  assert.equal(forkTokens(await query()), 400);
+  const parentFile = createDb(dir, id(2), { created: nowMs, trajectoryType: 4,
+    refs: [[id(1), 0]], rows: rows.slice(0, 2) });
+  const all = await query();
+  assert.equal(forkTokens(all), 200);
+  assert.equal(all.kpis.activeChats, 3);
+  assert.equal(all.kpis.totalTok, 600);
+  assert.equal((await query()).scanStats.cachedDbs, 3);
+  fs.unlinkSync(parentFile);
+  const remaining = await query();
+  assert.equal(forkTokens(remaining), 400);
+  assert.equal(remaining.kpis.totalTok, 600);
+});
+
+test('unique swarm usage rolls into the owner even on days when only descendants run', async t => {
+  const dir = tempDir(t);
+  createDb(dir, id(1), { created: localNoon(20), project: 'owner workspace', trajectoryType: 4,
+    root: id(1), rows: [generation(0)] });
+  for (const [n, day, kind] of [[2, 25, 1], [3, 30, 4]]) {
+    const when = localNoon(day);
+    createDb(dir, id(n), { created: when, trajectoryType: 4, root: id(1), parent: id(n - 1), kind,
+      steps: [[0, 14, when], [1, 101, when]], rows: [generation(1, 'Worker (Medium)', n)] });
+  }
+  const get = reader().getUsageAnalytics;
+  for (const [scope, count, subagentTok, totalTok] of [
+    [{}, 2, 1000, 1000], [{ chatScope: 'all' }, 2, 1000, 1200],
+    [{ selectedDay: '2026-11-25' }, 1, 400, 400]
+  ]) {
+    const { kpis, topChats, history } = await get(dir, { nowMs, ...scope });
+    assert.equal(kpis.activeChats, 1);
+    assert.equal(kpis.activeSubagents, 2);
+    assert.equal(kpis.prevPeriodTotalTok, 200);
+    assert.equal(history.grandTotal, 1000);
+    assert.deepEqual(topChats.map(chat => chat.id), [id(1)]);
+    const [chat] = topChats;
+    assert.equal(chat.projectId, 'owner workspace');
+    assert.equal(chat.createdMs, localNoon(20));
+    assert.equal(chat.subagentCount, count);
+    assert.equal(chat.subagentTok, subagentTok);
+    assert.equal(chat.totalTok, totalTok);
+    assert.equal(chat.userTurns, count);
+    assert.equal(chat.toolCalls, count);
+    assert.equal(chat.byModel['Worker (Medium)'].totalTok, subagentTok);
+    assert.equal(chat.byEffort.medium.calls, count);
+    assert.equal(chat.ttftCount, chat.calls);
+    assert.equal(chat.streamSum, 3 * chat.calls);
+    assert.equal(chat.streamOutTok, chat.outTok);
+    if (!scope.selectedDay) assert.equal(chat.lastActiveMs, nowMs);
+  }
+});
+
+test('v1 cache with a matching timezone and file signature is rebuilt into schema v2', async t => {
+  const dir = tempDir(t);
+  const cache = path.join(dir, 'cache.json');
+  const file = createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
+  await reader(cache).getUsageAnalytics(dir, { nowMs });
+  const saved = JSON.parse(fs.readFileSync(cache));
+  saved.version = 1;
+  saved.entries[file] = { sig: saved.entries[file].sig, empty: true };
+  fs.writeFileSync(cache, JSON.stringify(saved));
+  const result = await reader(cache).getUsageAnalytics(dir, { nowMs });
+  assert.equal(CACHE_SCHEMA_VERSION, 2);
+  assert.equal(result.scanStats.parsedDbs, 1);
+  assert.equal(result.kpis.totalTok, 200);
+  assert.equal(JSON.parse(fs.readFileSync(cache)).version, 2);
+});
+
+test('title fallback skips copied prompts, IDs, system messages and paths, then limits the first user line', async t => {
+  const dir = tempDir(t);
+  createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
+  const file = createDb(dir, id(2), { created: nowMs, refs: [[id(1), 0]], rows: [generation(0), generation(9)] });
+  const title = 'Investigate why the usage graph omits conversations from this workspace and verify the monthly totals';
+  const prompts = ['Copied prompt', id(3), '$' + id(3) + ' tool metadata', '<identity>Assistant</identity>',
+    '<CONTEXT_SUMMARY>Internal summary</CONTEXT_SUMMARY>', '/Users/example/file', title + '\nSecond line', 'Later prompt'];
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('ALTER TABLE steps ADD COLUMN step_payload BLOB');
+    const insert = db.prepare('INSERT INTO steps (idx, step_type, step_payload) VALUES (?, 14, ?)');
+    prompts.forEach((prompt, i) => insert.run(i, proto([[19, proto([[2, prompt]])]])));
+  } finally { db.close(); }
+  const { topChats } = await reader().getUsageAnalytics(dir, { nowMs });
+  assert.equal(topChats.find(chat => chat.id === id(2)).fallbackTitle, title.slice(0, 80));
+});
+
+test('orphan and cyclic snapshots retain global spend without creating top-level chats', async t => {
+  const dir = tempDir(t);
+  for (const [n, ref] of [[1, 2], [2, 1], [3, 99]]) {
+    createDb(dir, id(n), { created: nowMs, trajectoryType: 22, refs: [[id(ref), 0]], rows: [generation(1)] });
+  }
+  const { history, kpis, topChats } = await reader().getUsageAnalytics(dir, { nowMs });
+  assert.equal(kpis.totalTok, 600);
+  assert.equal(history.grandTotal, 600);
+  assert.equal(kpis.activeChats, 0);
+  assert.deepEqual(topChats, []);
 });
