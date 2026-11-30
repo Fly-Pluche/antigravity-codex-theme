@@ -4,9 +4,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
-  USER_DIR,
   parseDaemonCliArgs,
   createBundleController
 } from './daemon/paths.mjs';
@@ -87,7 +87,7 @@ const activityPreviewReader = activityPreviewsMod
 const usageAnalyticsReader = usageAnalyticsMod
   ? usageAnalyticsMod.createUsageAnalyticsReader({
       getDatabaseSync: () => DatabaseSync,
-      cacheFile: path.join(USER_DIR, '.usage-analytics-cache.json')
+      cacheFile: path.join(os.tmpdir(), 'antigravity-codex-usage-analytics-cache.json')
     })
   : null;
 

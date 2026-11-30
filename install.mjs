@@ -210,7 +210,6 @@ async function runInstall() {
 
     fs.mkdirSync(targetUser, { recursive: true });
     for (const item of fs.readdirSync(srcUser)) {
-      if (item.startsWith('.usage-analytics-cache.json')) continue;
       const s = path.join(srcUser, item);
       const d = path.join(targetUser, item);
       if (syncUser || !fs.existsSync(d)) {

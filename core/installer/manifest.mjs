@@ -3,7 +3,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
@@ -136,31 +135,15 @@ export function buildDistZip(baseDir) {
   ].filter((item) => fs.existsSync(path.join(baseDir, item)));
 
   if (process.platform === 'win32') {
-    // Compress-Archive has no path exclusion switch. Stage only the user templates.
-    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-codex-pack-'));
-    try {
-      const paths = includeItems.map((item) => {
-        if (item !== 'user') return item;
-        const stagedUser = path.join(staging, 'user');
-        fs.cpSync(path.join(baseDir, 'user'), stagedUser, {
-          recursive: true,
-          filter: (src) => !path.basename(src).startsWith('.usage-analytics-cache.json')
-        });
-        return stagedUser;
-      });
-      const quotedPaths = paths.map((item) => `'${item.replace(/'/g, "''")}'`).join(',');
-      const psArgs = [
-        '-NoProfile',
-        '-Command',
-        `Compress-Archive -LiteralPath ${quotedPaths} -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`
-      ];
-      const r = spawnSync('powershell', psArgs, { cwd: baseDir, stdio: 'inherit', windowsHide: true });
-      if (r.status !== 0) throw new Error('Compress-Archive failed');
-    } finally {
-      fs.rmSync(staging, { recursive: true, force: true });
-    }
+    const psArgs = [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path ${includeItems.map((i) => `'${i}'`).join(',')} -DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`
+    ];
+    const r = spawnSync('powershell', psArgs, { cwd: baseDir, stdio: 'inherit', windowsHide: true });
+    if (r.status !== 0) throw new Error('Compress-Archive failed');
   } else {
-    const r = spawnSync('zip', ['-r', '-q', zipPath, ...includeItems, '-x', '*.DS_Store', 'user/.usage-analytics-cache.json*'], {
+    const r = spawnSync('zip', ['-r', '-q', zipPath, ...includeItems, '-x', '*.DS_Store'], {
       cwd: baseDir,
       stdio: 'inherit'
     });

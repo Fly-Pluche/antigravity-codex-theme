@@ -6,4 +6,3 @@ node_modules/
 *.err
 *.pid
 *.tmp
-user/.usage-analytics-cache.json*

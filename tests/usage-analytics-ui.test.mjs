@@ -163,6 +163,60 @@ test('disabled analytics allocates no UI, observers, listeners or timers', () =>
   assert.equal(h.sandbox.__ag_cleanup_fns.length,0);
 });
 
+test('deep streaming mutations perform no DOM queries or timer allocations', t => {
+  const h = harness();
+  h.dialog.remove();
+  h.sandbox.location.search = '';
+  const stream = h.toolbar.appendChild(new Element());
+  h.load('68-usage-analytics.js');
+  h.run('mountUsageAnalytics()');
+  const query = t.mock.method(Element.prototype, 'querySelector');
+  const timer = t.mock.method(h.sandbox, 'setTimeout');
+  const [observer] = h.observers;
+  for (let i = 0; i < 10; i++) {
+    observer.fn([{ target: stream, addedNodes: [stream.appendChild(new Element('span'))] }]);
+  }
+  assert.equal(query.mock.callCount(), 0);
+  assert.equal(timer.mock.callCount(), 0);
+  h.cleanup();
+});
+
+for (const source of ['settings-button', 'open()', 'body portal', 'settingsOpen=true']) {
+  test('analytics mounts from a closed dialog via ' + source, () => {
+    const h = harness();
+    h.dialog.remove();
+    h.sandbox.location.search = source === 'settingsOpen=true' ? '?settingsOpen=true' : '';
+    h.load('68-usage-analytics.js');
+    h.run('mountUsageAnalytics()');
+    const [observer] = h.observers;
+    if (source === 'settings-button') {
+      h.settingsButton.appendChild(new Element('span')).click();
+      assert.deepEqual([...h.timers.values()].map(timer => timer.ms), [40, 160]);
+      // Both initial probes may run before the host finishes opening Settings.
+      for (const [id, timer] of h.timers) {
+        h.timers.delete(id);
+        timer.fn();
+      }
+    }
+    if (source === 'open()') h.sandbox.__ag_open_usage_analytics('overview');
+    const parent = source === 'body portal' ? h.document.body : h.toolbar;
+    parent.appendChild(h.dialog);
+    observer.fn([{ target: h.toolbar, addedNodes: [] }, { target: parent, addedNodes: [h.dialog] }]);
+    if (source === 'open()') {
+      assert.equal(h.dialog.getAttribute('data-ag-analytics-open'), '1');
+    } else {
+      assert.equal(h.timers.size, 1);
+      const [[id, timer]] = h.timers;
+      h.timers.delete(id);
+      timer.fn();
+    }
+    assert.ok(h.document.getElementById('ag-analytics-nav-btn'));
+    assert.ok(h.document.getElementById('ag-analytics-pane'));
+    h.cleanup();
+    assert.equal(h.document.listeners.length + h.observers.size + h.timers.size, 0);
+  });
+}
+
 // Hand a delegated handler the same attributes as the control emitted in the markup.
 function control(root, attribute, key, value, event = 'click') {
   const tags = [...root.innerHTML.matchAll(/<[a-zA-Z][^>]*>/g)].map(m => m[0]);
@@ -225,7 +279,7 @@ test('quota snapshot and one-click shortcut open Analytics from a closed Setting
   assert.equal(snapshot.groups[0].fiveHour.pct,42);
   assert.ok(snapshot.fetchedAtMs > 0);
   const quota = h.document.getElementById('ag-quota');
-  assert.match(quota.innerHTML, /id="ag-quota-popover"[\s\S]*id="ag-quota-analytics"[^>]*>用量分析/);
+  assert.match(quota.innerHTML, /id="ag-quota-analytics-wrap"[\s\S]*id="ag-quota-analytics"[^>]*>用量分析/);
   const shortcut = new Element('button');
   shortcut.id = 'ag-quota-analytics';
   quota.appendChild(shortcut);
@@ -319,7 +373,7 @@ test('changing periods ignores a stale reply and keeps the quick recovery contro
     h.sandbox.__ag_on_usage_analytics(req.reqId, payload);
     await flush();
   };
-  assert.match(pane.innerHTML, /Reading local usage/);
+  assert.match(pane.innerHTML, /Building local usage index… First scan may take a few seconds on large histories\./);
   const first = h.requests.at(-1);
   h.sandbox.__ag_open_usage_analytics('analytics');
   const newer = h.requests.at(-1);
@@ -328,6 +382,7 @@ test('changing periods ignores a stale reply and keeps the quick recovery contro
   await respond(first, { ok: false });
   assert.match(pane.innerHTML, /Plan the migration/);
   control(pane, 'data-ua-action', 'days', '90');
+  assert.match(pane.innerHTML, /Refreshing local usage…/);
   assert.equal(h.requests.at(-1).days, 90);
   const empty = { ...result(), history: { days: [], series: [], grandTotal: 0 }, topChats: [] };
   await respond(h.requests.at(-1), empty);

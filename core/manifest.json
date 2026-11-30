@@ -5,8 +5,8 @@
   "fullMetricsNodeVersion": "22.13.0",
   "files": {
     "daemon.mjs": {
-      "sha256": "c8960ad4ffd7b2cd72438a911e47966dfe4305c091040483cc10bac579c4151e",
-      "bytes": 5890
+      "sha256": "6effec19aa8ca3ef8cc769c302311027b4571af7d9eae3d8c1aabfdc92ec3bff",
+      "bytes": 5924
     },
     "daemon/activity-previews.mjs": {
       "sha256": "f05aed969209418b42c72b8e8ddebb9006b4376f3e358192df613719a1285e30",
@@ -73,8 +73,8 @@
       "bytes": 7813
     },
     "installer/manifest.mjs": {
-      "sha256": "cd44cafe3db4b629134350a042194863938dff1b6fa2ce7a4980d86a736132d3",
-      "bytes": 6513
+      "sha256": "4001613efc367581f47aa39e7080f39466810a38aff58c373eb654e54da5a651",
+      "bytes": 5745
     },
     "installer/service.mjs": {
       "sha256": "d4ba33e103cb62d527ab127b3ede1424ac0fff33b78aa5249e9c8c846e989202",
@@ -105,8 +105,8 @@
       "bytes": 71248
     },
     "runtime/55-quota-ui.js": {
-      "sha256": "7c2cd18316c97c77eb3b9ea29b8779aedc2725a84f5487f6510add8dcb31f4ae",
-      "bytes": 48842
+      "sha256": "b2c22340961fd20891626dab5896b68f8024ae0914eefd41bc1193860f947a52",
+      "bytes": 48917
     },
     "runtime/60-i18n-engine.js": {
       "sha256": "7d187cf28204eebaa9f06dd6b4d4e37af5457ca5205d49668d322271a84dfb1f",
@@ -117,8 +117,8 @@
       "bytes": 94647
     },
     "runtime/68-usage-analytics.js": {
-      "sha256": "91603843c17a97005aae79cbd621545bd4528d3bc559fd5b64b45057515dab06",
-      "bytes": 36909
+      "sha256": "516f26f70830b45f49d94f5d3d282223f9d7560a98d847ef389471a633240b89",
+      "bytes": 38128
     },
     "runtime/70-prompt-suggestions.js": {
       "sha256": "3c79b0f052fb910e48032839b136f50921e433cc334573dba0000ac6eee5e75e",
@@ -165,8 +165,8 @@
       "bytes": 2817
     },
     "styles/42-usage-analytics.css": {
-      "sha256": "9f77f9916a6a4277986b5312850735eb31dda69e98402c9954682983e574e88a",
-      "bytes": 10824
+      "sha256": "d37a59a5bfb0e31df7fab147017806a921608198f73bfa7ac64c41971c3f7686",
+      "bytes": 12147
     },
     "styles/45-settings-ui.css": {
       "sha256": "2772af8b63b931619bf0a3961c99084fd075761d648fbe479e9bb5edfa48fe5d",

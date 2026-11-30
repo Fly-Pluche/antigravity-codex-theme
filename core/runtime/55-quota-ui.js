@@ -423,6 +423,7 @@
       if (el) el.remove();
       const pop = document.getElementById('ag-quota-popover');
       if (pop) pop.remove();
+      document.getElementById('ag-quota-analytics-wrap')?.remove();
       const tts = document.querySelectorAll ? document.querySelectorAll('.ag-quota-tt') : [];
       for (let i = 0; i < tts.length; i++) {
         try {
@@ -1110,7 +1111,7 @@
         el.setAttribute('data-ostyle', otherStyle);
         el.setAttribute('title', isZh ? '点击立即刷新额度' : 'Click to refresh quota');
         el.innerHTML = buildMainQuotaHtml(lastGroups, activeIdx, currentStyle, otherStyle, modelLabel, isZh, nowMs) +
-          (MODULES.usageAnalytics ? '<div id="ag-quota-popover"><button type="button" id="ag-quota-analytics">' +
+          (MODULES.usageAnalytics ? '<div id="ag-quota-analytics-wrap"><button type="button" id="ag-quota-analytics">' +
             (isZh ? '用量分析 ↗' : 'Analytics ↗') + '</button></div>' : '');
       }
 

@@ -133,8 +133,8 @@
     function kpis(k) {
       const prev = num(k.prevPeriodTotalTok);
       const delta = prev ? (k.totalTok - prev) / prev * 100 : 0;
-      const trend = prev ? '<span class="ag-ua-trend">' + (delta > 0 ? '+' : '') + exact(delta) + '% ' +
-        t('vs previous period', '较上一周期') + '</span>' : '';
+      const change = (delta > 0 ? '+' : '') + exact(delta) + '%';
+      const trend = prev ? '<span class="ag-ua-trend">' + t(change + ' vs previous period', '较上一周期 ' + change) + '</span>' : '';
       return '<section class="ag-ua-kpis">' +
         card(t('Total tokens', 'Token 总量'), compact(k.totalTok), t('Effective ', '有效 ') + compact(k.effectiveTok), trend) +
         card(t('Cache efficiency', '缓存效率'), usageAnalyticsShare(k.cacheHitRate), exact(k.cacheRead) + t(' tokens reused', ' 个 Token 已复用')) +
@@ -142,7 +142,7 @@
           exact(k.userTurns) + t(' turns · ', ' 轮 · ') + exact(k.calls) + t(' calls · ', ' 次调用 · ') + exact(k.toolCalls) + t(' tools', ' 次工具调用') +
           (k.activeSubagents > 0 ? ' · ' + exact(k.activeSubagents) + t(k.activeSubagents === 1 ? ' subagent' : ' subagents', ' 个子代理') : '')) +
         card(t('Speed & peak context', '速度与上下文峰值'), exact(k.avgTps) + ' tok/s',
-          t('First token ', '首个 Token ') + exact(k.avgTtftSec) + t(' s · Peak ', ' 秒 · 峰值 ') + usageAnalyticsShare(Math.min(100, num(k.peakCtxPct)))) + '</section>';
+          t('First token ', '首个 Token 耗时 ') + exact(k.avgTtftSec) + t(' s · Peak ', ' 秒 · 峰值 ') + usageAnalyticsShare(Math.min(100, num(k.peakCtxPct)))) + '</section>';
     }
     function currentStore() {
       try { return findUsageAnalyticsContext().store?.getState(); } catch { return null; }
@@ -231,14 +231,14 @@
       const tokens = [['inTok', chat.inTok], ['cacheRead', chat.cacheRead], ['cacheWrite', chat.cacheWrite],
         ['outTok', num(chat.outTok) - thinking], ['thinkTok', thinking]].map(([key, value]) => [seriesLabel(key), num(value)]);
       const metadata = [
-        t('Peak context ', '上下文峰值 ') + usageAnalyticsShare(Math.min(100, num(chat.peakCtxPct))) + ' (' + compact(chat.peakCtxTokens) + '/' + compact(chat.peakCtxLimit) + ')',
-        t('Avg first token ', '平均首个 Token ') + exact(chat.avgTtftSec) + t(' s', ' 秒'), exact(chat.avgTps) + ' tok/s',
+        t('Peak context ', '上下文峰值 ') + usageAnalyticsShare(Math.min(100, num(chat.peakCtxPct))) + t(' (', '（') + compact(chat.peakCtxTokens) + '/' + compact(chat.peakCtxLimit) + t(')', '）'),
+        t('Avg first token ', '平均首个 Token 耗时 ') + exact(chat.avgTtftSec) + t(' s', ' 秒'), exact(chat.avgTps) + ' tok/s',
         exact(chat.userTurns) + t(' turns', ' 轮'), exact(chat.toolCalls) + t(' tools', ' 次工具调用'),
         exact(chat.compactions) + t(' compactions', ' 次压缩')
       ];
       if (chat.subagentCount > 0) {
         metadata.push(t('Includes ', '含 ') + exact(chat.subagentCount) + t(chat.subagentCount === 1 ? ' subagent' : ' subagents', ' 个子代理') +
-          ' (' + compact(chat.subagentTok) + t(' tokens)', ' Token)'));
+          t(' (', '（') + compact(chat.subagentTok) + t(' tokens)', ' Token）'));
       }
       return '<div class="ag-ua-details"><h3>' + t('Usage in this chat', '此对话的用量') + '</h3>' +
         segmentGroup(t('Models', '模型'), entries(chat.byModel)) + segmentGroup(t('Effort', '推理强度'), entries(chat.byEffort)) +
@@ -279,7 +279,11 @@
         metricNames()[state.metric][0] + '</span><span>' + t('Cache hit', '缓存命中') + '</span></div><div class="ag-ua-rows">' + rowsMarkup(store) + '</div></section>';
     }
     function notice() {
-      if (loading) return '<div class="ag-ua-skeleton" role="status">' + t('Reading local usage…', '正在读取本地用量…') + '</div>';
+      if (loading) {
+        const message = result ? t('Refreshing local usage…', '正在刷新本地用量…') :
+          t('Building local usage index… First scan may take a few seconds on large histories.', '正在构建本地用量索引… 历史对话较多时首次扫描可能需要几秒钟。');
+        return '<div class="ag-ua-skeleton" role="status">' + message + '</div>';
+      }
       if (!result?.ok) return '<p class="ag-ua-empty" role="status">' + t('Local usage could not be read. Try refreshing.', '暂时无法读取本地用量，请刷新重试。') + '</p>';
       if (result.sqliteAvailable === false) return '<p class="ag-ua-empty" role="status">' +
         t('Local analytics needs Node.js 22.13 or later. You can still check model quotas in Overview.',
@@ -456,7 +460,7 @@
     const pending = new Map();
     let sequence = 0;
     let modal, sidebar, nav, root, pane;
-    let requestedTab = null;
+    let requestedTab = null, watchUntil = 0;
     let disposed = false;
 
     function reply(reqId, payload) {
@@ -565,6 +569,7 @@
     }
 
     function open(subTab = 'analytics') {
+      watchUntil = Date.now() + 2000;
       requestedTab = subTab === 'overview' ? 'overview' : 'analytics';
       sync();
       if (!requestedTab) return;
@@ -578,8 +583,20 @@
 
     window.__ag_on_usage_analytics = reply;
     window.__ag_open_usage_analytics = open;
-    let syncTimer = null;
-    function scheduleSync() {
+    let syncTimer = null, delayedSyncTimer = null;
+    function scheduleSync(delay) {
+      if (syncTimer === null) syncTimer = setTimeout(() => { syncTimer = null; sync(); }, delay);
+    }
+    function onDocClick(event) {
+      if (disposed || !event.target?.closest?.('[data-testid="settings-button"]')) return;
+      watchUntil = Date.now() + 2000;
+      clearTimeout(syncTimer);
+      syncTimer = null;
+      scheduleSync(40);
+      clearTimeout(delayedSyncTimer);
+      delayedSyncTimer = setTimeout(() => { delayedSyncTimer = null; sync(); }, 160);
+    }
+    function onMutation(records) {
       if (disposed) return;
       if (sidebar) {
         if (!sidebar.isConnected || !root?.isConnected || !nav?.isConnected) sync();
@@ -589,15 +606,21 @@
         sync();
         return;
       }
-      if (syncTimer) return;
-      syncTimer = setTimeout(() => { syncTimer = null; sync(); }, 80);
+      if (syncTimer !== null) return;
+      if (Date.now() < watchUntil || window.location?.search?.includes('settingsOpen=true') ||
+          records.some(record => record.target === document.body && record.addedNodes?.length > 0)) {
+        scheduleSync(40);
+      }
     }
-    const observer = new MutationObserver(scheduleSync);
+    document.addEventListener('click', onDocClick, true);
+    const observer = new MutationObserver(onMutation);
     observer.observe(document.body, { childList: true, subtree: true });
     sync();
     window.__ag_cleanup_fns.push(() => {
       disposed = true;
-      if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+      document.removeEventListener('click', onDocClick, true);
+      clearTimeout(syncTimer);
+      clearTimeout(delayedSyncTimer);
       observer.disconnect();
       detach();
       delete window.__ag_open_usage_analytics;
