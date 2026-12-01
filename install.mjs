@@ -506,6 +506,12 @@ async function runUninstall() {
 
   uninstallSystemService(targetDir);
   removeCdpLaunchers();
+  try {
+    fs.rmSync(path.join(os.homedir(), '.gemini', 'antigravity', 'cache', 'codex-theme'), {
+      recursive: true,
+      force: true
+    });
+  } catch {}
 
   if (fs.existsSync(userConfigPath) && fs.existsSync(realDaemon)) {
     try {

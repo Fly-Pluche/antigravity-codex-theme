@@ -566,3 +566,172 @@ test('orphan and cyclic snapshots retain global spend without creating top-level
   assert.equal(kpis.activeChats, 0);
   assert.deepEqual(topChats, []);
 });
+
+test('avgTps ignores buffered burst spikes (<0.5s or >1000 tok/s), preserves fast models, and falls back to E2E', async t => {
+  const dir = tempDir(t);
+  const customGen = (step, { outTok, ttftSec, ttftNano = 0, streamSec, streamNano = 0 }) => {
+    const usage = proto([[2, 100], [3, outTok], [4, 0], [5, 0], [9, 0], [10, outTok]]);
+    const dur = (sec, nano) => proto([[1, sec], ...(nano ? [[2, nano]] : [])]);
+    return proto([[2, step], [1, proto([
+      [4, usage], [9, proto([[10, proto([[4, 1000]])]])],
+      [11, dur(ttftSec, ttftNano)], [12, dur(streamSec, streamNano)], [21, model]
+    ])]]);
+  };
+  // Chat 1: fast genuine stream (1300 tok / 2s = 650 tok/s) + short-tail spike (325 tok / 0.15s) + >1000 spike (1500 tok / 1s)
+  createDb(dir, id(1), {
+    created: nowMs,
+    rows: [
+      customGen(1, { outTok: 1300, ttftSec: 4, streamSec: 2 }),
+      customGen(2, { outTok: 325, ttftSec: 10, ttftNano: 900_000_000, streamSec: 0, streamNano: 150_000_000 }),
+      customGen(3, { outTok: 1500, ttftSec: 10, streamSec: 1 })
+    ]
+  });
+  // Chat 2: exclusively buffered bursts -> graceful fallback to E2E (~29.4 tok/s)
+  createDb(dir, id(2), {
+    created: nowMs,
+    rows: [
+      customGen(1, { outTok: 325, ttftSec: 10, ttftNano: 900_000_000, streamSec: 0, streamNano: 150_000_000 })
+    ]
+  });
+  const { kpis, topChats } = await reader().getUsageAnalytics(dir, { nowMs });
+  const chat1 = topChats.find(c => c.id === id(1));
+  const chat2 = topChats.find(c => c.id === id(2));
+  assert.ok(Math.abs(kpis.avgTps - 650) < 0.01, `Period avgTps should stay 650, got ${kpis.avgTps}`);
+  assert.ok(Math.abs(chat1.avgTps - 650) < 0.01, `Chat 1 avgTps should stay 650, got ${chat1.avgTps}`);
+  assert.ok(Math.abs(chat2.avgTps - 325 / 11.05) < 0.1, `Chat 2 should fall back to E2E (~29.4), got ${chat2.avgTps}`);
+});
+
+test('v7 range, global filters, dual heatmaps, 4 distributions, and paginated per-request logs', async t => {
+  const dir = tempDir(t);
+  const customRow = (step, name, { ttft = 2, stream = 4, errCode = 0, errMsg = '' } = {}) => {
+    const usage = proto([[2, 100], [3, 30], [4, 10], [5, 60], [9, 12], [10, 18]]);
+    const fields = [
+      [4, usage],
+      [9, proto([[10, proto([[4, 1000]])]])],
+      [11, proto([[1, ttft]])],
+      [12, proto([[1, stream]])],
+      [21, name]
+    ];
+    if (errCode || errMsg) {
+      const errFields = [];
+      if (errMsg) errFields.push([3, errMsg]);
+      if (errCode) errFields.push([5, errCode]);
+      fields.push([17, proto(errFields)]);
+    }
+    return proto([[2, step], [1, proto(fields)]]);
+  };
+  const t1 = new Date(2026, 10, 30, 10, 15).getTime();
+  const t2 = new Date(2026, 10, 30, 14, 30).getTime();
+  const t3 = new Date(2026, 10, 29, 14, 10).getTime();
+  createDb(dir, id(1), {
+    created: t1,
+    project: 'proj-alpha',
+    steps: [[1, 15, t1], [2, 15, t2]],
+    rows: [
+      customRow(1, 'Gemini 4 Neon (Extra High)', { ttft: 12, stream: 8 }), // slow (20s)
+      customRow(2, 'Claude Opus 5.5 (Medium)', { ttft: 1, stream: 0, errCode: 429, errMsg: 'RESOURCE_EXHAUSTED' })
+    ]
+  });
+  createDb(dir, id(2), {
+    created: t3,
+    project: 'proj-beta',
+    root: id(1),
+    steps: [[1, 15, t3]],
+    rows: [customRow(1, 'Gemini 4 Carbon (Medium)', { ttft: 2, stream: 3 })]
+  });
+
+  const get = reader().getUsageAnalytics;
+  const full = await get(dir, { nowMs: new Date(2026, 10, 30, 16, 0).getTime(), range: '7d' });
+  assert.equal(full.range, '7d');
+  assert.equal(full.isHourly, false);
+  assert.equal(full.kpis.calls, 3);
+  assert.equal(full.heatmap.hourly.length, 7);
+  assert.equal(full.heatmap.hourly[0].length, 24);
+  assert.equal(full.heatmap.calendar.days.length, 182);
+  assert.equal(full.heatmap.calendar.activeDays, 2);
+  assert.equal(full.heatmap.calendar.currentStreak, 2);
+  assert.deepEqual(new Set(full.filterOptions.models), new Set(['Gemini 4 Neon', 'Claude Opus 5.5', 'Gemini 4 Carbon']));
+  assert.equal(full.distributions.model.length, 3);
+  assert.equal(full.distributions.source.find(s => s.key === 'subagent').calls, 1);
+  assert.equal(full.logs.totalAll, 3);
+  assert.equal(full.logs.errorCount, 1);
+  assert.equal(full.logs.slowCount, 1);
+  assert.equal(full.logs.items[0].errCode, 429);
+
+  // Hourly range ('today') produces 24 hourly buckets and filters out yesterday's subagent call
+  const today = await get(dir, { nowMs: new Date(2026, 10, 30, 16, 0).getTime(), range: 'today' });
+  assert.equal(today.isHourly, true);
+  assert.equal(today.history.hours.length, 24);
+  assert.equal(today.kpis.calls, 2);
+  assert.equal(today.kpis.prevPeriodCalls, 1);
+  assert.equal(today.history.hours[10].calls, 1);
+  assert.equal(today.history.hours[14].calls, 1);
+
+  // Error filter + model filter + Redux logChatIds search
+  const errOnly = await get(dir, {
+    nowMs: new Date(2026, 10, 30, 16, 0).getTime(),
+    range: '7d',
+    filters: { model: 'Claude Opus 5.5' },
+    logFilter: 'error',
+    logSearch: 'exhausted'
+  });
+  assert.equal(errOnly.kpis.calls, 1);
+  assert.equal(errOnly.logs.totalMatched, 1);
+  assert.equal(errOnly.logs.items[0].errMsg, 'RESOURCE_EXHAUSTED');
+
+  const byReduxChat = await get(dir, {
+    nowMs: new Date(2026, 10, 30, 16, 0).getTime(),
+    range: '7d',
+    logSearch: 'localized-title-only',
+    logChatIds: [id(1)]
+  });
+  assert.equal(byReduxChat.logs.totalMatched, 3);
+});
+
+test('182-day request retention cap, compact cache serialization, errMsg path redaction, and failedDbs reporting', async t => {
+  const dir = tempDir(t);
+  const cache = path.join(dir, 'usage-analytics.json');
+  const errRow = (step, name, errMsg) => {
+    const usage = proto([[2, 100], [3, 30], [4, 0], [5, 60], [9, 0], [10, 30]]);
+    return proto([[2, step], [1, proto([
+      [4, usage],
+      [9, proto([[10, proto([[4, 1000]])]])],
+      [11, proto([[1, 2]])],
+      [12, proto([[1, 3]])],
+      [17, proto([[3, errMsg], [5, 500]])],
+      [21, name]
+    ])]]);
+  };
+  const recentMs = new Date(2026, 10, 30, 12, 0).getTime();
+  const ancientMs = recentMs - 200 * 86400000; // > 182 days old
+  const rawErr = 'Failed reading /Users/alice/private-repo/secret.ts and file:///tmp/debug.log: ' + 'x'.repeat(160);
+  createDb(dir, id(1), {
+    created: ancientMs,
+    project: 'proj-sec',
+    steps: [[1, 15, ancientMs], [2, 15, recentMs]],
+    rows: [
+      generation(1, 'Gemini 4 Neon (High)', 1),
+      errRow(2, 'Gemini 4 Neon (High)', rawErr)
+    ]
+  });
+  // Corrupt second DB to verify failedDbs tracking
+  fs.writeFileSync(path.join(dir, id(2) + '.db'), 'not-a-valid-sqlite-database');
+
+  const res = await reader(cache).getUsageAnalytics(dir, { nowMs: recentMs, range: '7d' });
+  assert.equal(res.scanStats.totalDbs, 2);
+  assert.equal(res.scanStats.failedDbs, 1);
+  assert.equal(res.logs.items.length, 1);
+  const logErr = res.logs.items[0].errMsg;
+  assert.ok(!logErr.includes('/Users/alice'), 'Local absolute path must be redacted');
+  assert.ok(!logErr.includes('file:///tmp'), 'file:// URI must be redacted');
+  assert.ok(logErr.includes('<path>'));
+  assert.ok(logErr.length <= 120, `errMsg should be capped at 120 chars, got ${logErr.length}`);
+
+  const saved = JSON.parse(fs.readFileSync(cache, 'utf8'));
+  assert.equal(saved.version, CACHE_SCHEMA_VERSION);
+  const entry = saved.entries[path.join(dir, id(1) + '.db')];
+  assert.equal(Object.keys(entry.daily).length, 2, 'Daily summaries keep both ancient and recent days');
+  assert.equal(entry.requests.length, 1, 'Only requests within 182-day retention window are persisted');
+  assert.equal('day' in entry.requests[0], false, 'Redundant day key must be omitted from compact cache');
+  assert.equal('baseModel' in entry.requests[0], false, 'Redundant baseModel key must be omitted from compact cache');
+});

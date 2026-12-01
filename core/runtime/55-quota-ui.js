@@ -60,7 +60,6 @@
 
   function parseQuotaBucket(rawBucket) {
     if (!rawBucket || typeof rawBucket !== 'object') return null;
-    if (rawBucket.disabled === true) return null;
     const win = String(rawBucket.window || '').trim().toLowerCase();
     if (win !== '5h' && win !== 'weekly') return null;
     const rem = rawBucket.remaining;
@@ -69,12 +68,18 @@
     if (!Number.isFinite(frac)) return null;
     const clampedFrac = Math.max(0, Math.min(1, frac));
     const pct = Math.round(clampedFrac * 100);
-    return {
+    const bucket = {
       window: win,
       remainingFraction: clampedFrac,
       pct,
       resetMs: parseQuotaResetMs(rawBucket.resetTime)
     };
+    if (rawBucket.disabled === true) {
+      bucket.disabled = true;
+      const reason = String(rawBucket.description || '').trim();
+      if (reason) bucket.disabledReason = reason;
+    }
+    return bucket;
   }
 
   function parseQuotaSummary(rawResponse) {
@@ -92,8 +97,8 @@
       for (let j = 0; j < rawBuckets.length; j++) {
         const parsed = parseQuotaBucket(rawBuckets[j]);
         if (!parsed) continue;
-        if (parsed.window === '5h' && !fiveHour) fiveHour = parsed;
-        if (parsed.window === 'weekly' && !weekly) weekly = parsed;
+        if (parsed.window === '5h' && (!fiveHour || (fiveHour.disabled && !parsed.disabled))) fiveHour = parsed;
+        if (parsed.window === 'weekly' && (!weekly || (weekly.disabled && !parsed.disabled))) weekly = parsed;
       }
       if (!fiveHour && !weekly) continue;
       const displayName = String(g.displayName || '').trim();
@@ -406,7 +411,7 @@
       const buckets = [g.fiveHour, g.weekly];
       for (let j = 0; j < buckets.length; j++) {
         const b = buckets[j];
-        if (!b || typeof b !== 'object') continue;
+        if (!b || typeof b !== 'object' || b.disabled) continue;
         const frac = Number(b.remainingFraction);
         if (Number.isFinite(frac) && frac >= 0.9999) continue;
         if (Number.isFinite(b.resetMs) && b.resetMs > 0 && nowMs >= b.resetMs) {
@@ -492,8 +497,12 @@
       let lastForceFetchAt = 0;
       let lastGroups = null;
       let snapshotAt = 0;
-      window.__ag_get_quota_snapshot = () => ({ groups: lastGroups || [], fetchedAtMs: snapshotAt });
       let lastModelLabel = '';
+      window.__ag_get_quota_snapshot = () => ({
+        groups: lastGroups || [],
+        fetchedAtMs: snapshotAt,
+        activeModel: lastModelLabel || readCurrentModelLabel()
+      });
       let fetchTimer = null;
       let tickTimer = null;
       let obsTimer = null;
@@ -604,13 +613,12 @@
         }
       }
 
-      function onQuotaClick(event) {
-        if (event?.target?.closest?.('#ag-quota-analytics')) {
-          window.__ag_open_usage_analytics?.('analytics');
-          return;
-        }
+      function onQuotaClick() {
         if (disposed) return;
         void fetchQuota(true, { manual: true });
+        if (MODULES.usageAnalytics && typeof window.__ag_open_usage_analytics === 'function') {
+          window.__ag_open_usage_analytics();
+        }
       }
 
       function ensureQuotaMount() {
@@ -739,10 +747,24 @@
         return out;
       }
 
+      function bucketLevel(b) {
+        return b && b.disabled ? 'disabled' : classifyQuotaLevel(b && b.pct);
+      }
+
+      function bucketDisabledAttr(b, isZh) {
+        if (!b || !b.disabled) return '';
+        const tip = isZh
+          ? '周限额已耗尽，当前窗口暂不生效'
+          : b.disabledReason || 'Paused while weekly limit is reached';
+        return ' data-disabled="true" title="' + escHtml(tip) + '"';
+      }
+
       /* ---------------- current pool ---------------- */
       function buildActiveHeaderHtml(group, modelLabel, isZh) {
         const entries = windowEntries(group);
-        const minPct = entries.reduce((m, e) => Math.min(m, e.b.pct), 100);
+        const activeEntries = entries.filter((e) => !e.b.disabled);
+        const levelEntries = activeEntries.length > 0 ? activeEntries : entries;
+        const minPct = levelEntries.reduce((m, e) => Math.min(m, e.b.pct), 100);
         const modelFull =
           typeof cleanModelLabel === 'function' ? cleanModelLabel(modelLabel) : String(modelLabel || '').trim();
         const modelShort = formatQuotaModelShort(modelLabel);
@@ -773,13 +795,16 @@
         if (style === 'rings' || style === 'gauge') {
           const tiles = entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const t = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               if (style === 'rings') {
                 return (
                   '<div class="ag-quota-tile" data-level="' +
                   lvl +
-                  '">' +
+                  '"' +
+                  disAttr +
+                  '>' +
                   buildRingSvgHtml(e.b.pct, lvl, 24) +
                   '<div class="ag-quota-tile-tv"><span class="ag-quota-tile-top">' +
                   wl(e.label) +
@@ -793,7 +818,9 @@
               return (
                 '<div class="ag-quota-tile ag-quota-gtile" data-level="' +
                 lvl +
-                '"><div class="ag-quota-gauge-dial">' +
+                '"' +
+                disAttr +
+                '><div class="ag-quota-gauge-dial">' +
                 buildGaugeSvgHtml(e.b.pct, lvl) +
                 '<b class="ag-quota-gauge-pct">' +
                 e.b.pct +
@@ -810,12 +837,15 @@
         if (style === 'compact') {
           return entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const shortT = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               return (
                 '<div class="ag-quota-crow" data-level="' +
                 lvl +
-                '">' +
+                '"' +
+                disAttr +
+                '>' +
                 wl(e.label) +
                 buildCompactTicksHtml(e.b.pct, lvl) +
                 '<b>' +
@@ -835,11 +865,14 @@
             : buildFiveSegBarHtml;
         return entries
           .map((e) => {
-            const lvl = classifyQuotaLevel(e.b.pct);
+            const lvl = bucketLevel(e.b);
+            const disAttr = bucketDisabledAttr(e.b, isZh);
             return (
               '<div class="ag-quota-row" data-level="' +
               lvl +
-              '"><div class="ag-quota-head">' +
+              '"' +
+              disAttr +
+              '><div class="ag-quota-head">' +
               wl(e.label) +
               '<b class="ag-quota-pct">' +
               e.b.pct +
@@ -862,12 +895,15 @@
         if (style === 'rings') {
           const items = entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const t = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               return (
                 '<div class="ag-quota-o-rcol" data-level="' +
                 lvl +
-                '"><span class="ag-quota-o-ring">' +
+                '"' +
+                disAttr +
+                '><span class="ag-quota-o-ring">' +
                 buildRingSvgHtml(e.b.pct, lvl, 18) +
                 '</span><div class="ag-quota-o-rtv"><span class="ag-quota-oi">' +
                 wl(e.label) +
@@ -891,12 +927,15 @@
         if (style === 'text') {
           const items = entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const tInline = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               return (
                 '<div class="ag-quota-o-tcol" data-level="' +
                 lvl +
-                '">' +
+                '"' +
+                disAttr +
+                '>' +
                 wl(e.label) +
                 '<b>' +
                 e.b.pct +
@@ -918,13 +957,16 @@
         if (style === 'segments') {
           const items = entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const g = buildMiniSegHtml(e.b.pct, lvl);
               const t = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               return (
                 '<div class="ag-quota-o-col" data-level="' +
                 lvl +
-                '"><span class="ag-quota-oi">' +
+                '"' +
+                disAttr +
+                '><span class="ag-quota-oi">' +
                 wl(e.label) +
                 g +
                 '<b>' +
@@ -947,12 +989,15 @@
         if (style === 'rows') {
           const rows = entries
             .map((e) => {
-              const lvl = classifyQuotaLevel(e.b.pct);
+              const lvl = bucketLevel(e.b);
+              const disAttr = bucketDisabledAttr(e.b, isZh);
               const t = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
               return (
                 '<div class="ag-quota-orow" data-level="' +
                 lvl +
-                '">' +
+                '"' +
+                disAttr +
+                '>' +
                 wl(e.label) +
                 buildContinuousBarHtml(e.b.pct, lvl, 'ag-quota-mb') +
                 '<b>' +
@@ -968,12 +1013,15 @@
         // default: labelled lines
         const items = entries
           .map((e) => {
-            const lvl = classifyQuotaLevel(e.b.pct);
+            const lvl = bucketLevel(e.b);
+            const disAttr = bucketDisabledAttr(e.b, isZh);
             const t = formatQuotaCountdownLabel(e.b, isZh, nowMs, true);
             return (
               '<div class="ag-quota-o-col" data-level="' +
               lvl +
-              '"><span class="ag-quota-oi">' +
+              '"' +
+              disAttr +
+              '><span class="ag-quota-oi">' +
               wl(e.label) +
               buildContinuousBarHtml(e.b.pct, lvl, 'ag-quota-mb') +
               '<b>' +
@@ -1015,11 +1063,14 @@
         const active = groups[activeIdx];
         const items = windowEntries(active)
           .map((e) => {
-            const lvl = classifyQuotaLevel(e.b.pct);
+            const lvl = bucketLevel(e.b);
+            const disAttr = bucketDisabledAttr(e.b, isZh);
             return (
               '<span class="ag-quota-oi" data-level="' +
               lvl +
-              '">' +
+              '"' +
+              disAttr +
+              '>' +
               wl(e.label) +
               buildContinuousBarHtml(e.b.pct, lvl, 'ag-quota-mb') +
               '<b>' +
@@ -1124,10 +1175,17 @@
         if (!el) return;
         el.setAttribute('data-style', currentStyle);
         el.setAttribute('data-ostyle', otherStyle);
-        el.setAttribute('title', isZh ? '点击立即刷新额度' : 'Click to refresh quota');
-        el.innerHTML = buildMainQuotaHtml(lastGroups, activeIdx, currentStyle, otherStyle, modelLabel, isZh, nowMs) +
-          (MODULES.usageAnalytics ? '<div id="ag-quota-analytics-wrap"><button type="button" id="ag-quota-analytics">' +
-            (isZh ? '用量分析 ↗' : 'Analytics ↗') + '</button></div>' : '');
+        el.setAttribute(
+          'title',
+          MODULES.usageAnalytics
+            ? isZh
+              ? '点击打开用量与分析'
+              : 'Click to open Usage & Analytics'
+            : isZh
+            ? '点击立即刷新额度'
+            : 'Click to refresh quota'
+        );
+        el.innerHTML = buildMainQuotaHtml(lastGroups, activeIdx, currentStyle, otherStyle, modelLabel, isZh, nowMs);
       }
 
       window.__ag_set_quota_style = (nextStyle) => {
