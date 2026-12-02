@@ -20,7 +20,7 @@
 
 <p>
   <a href="https://github.com/nkjDSLcvanv/antigravity-codex-theme/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nkjDSLcvanv/antigravity-codex-theme/ci.yml?branch=main&label=CI&labelColor=363636&logo=githubactions&logoColor=white" alt="CI"></a>
-  <img src="https://img.shields.io/static/v1?label=Antigravity&message=2.30.x%20~%202.36.0%2B&color=2B7FFF&labelColor=363636" alt="Antigravity 2.30.x ~ 2.36.0+">
+  <img src="https://img.shields.io/static/v1?label=Antigravity&message=2.30.x%20~%202.37.0%2B&color=2B7FFF&labelColor=363636" alt="Antigravity 2.30.x ~ 2.37.0+">
   <img src="https://img.shields.io/static/v1?label=Node.js&message=%3E%3D%2022.13.0&color=339933&labelColor=363636&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.13.0">
   <img src="https://img.shields.io/static/v1?label=platform&message=macOS%20%C2%B7%20Windows%20%C2%B7%20Linux&color=4B5563&labelColor=363636" alt="macOS · Windows · Linux">
   <img src="https://img.shields.io/static/v1?label=version&message=v1.5.0&color=2B7FFF&labelColor=363636" alt="version v1.5.0">
@@ -52,7 +52,7 @@ https://github.com/user-attachments/assets/0d52e37f-f599-410b-8b21-d03185572e04
 
 ## 快速安装
 
-> **前置要求**：**Node.js >= 22.13.0** 与 Google Antigravity（`2.30.x` ~ `2.36.0+`，支持 **macOS / Windows / Linux**）。部署至 `~/.gemini/antigravity/codex-theme`，**不修改安装包**；若应用此前在无调试端口下运行，重启一次或执行 `node install.mjs relaunch` 即可生效。
+> **前置要求**：**Node.js >= 22.13.0** 与 Google Antigravity（`2.30.x` ~ `2.37.0+`，支持 **macOS / Windows / Linux**）。部署至 `~/.gemini/antigravity/codex-theme`，**不修改安装包**；若应用此前在无调试端口下运行，重启一次或执行 `node install.mjs relaunch` 即可生效。
 
 ### 命令行安装
 
@@ -102,7 +102,7 @@ node install.mjs install --only i18n,metrics
 
 也可通过 `node install.mjs sparse-paths --only i18n` 输出最小单模块文件清单，配合 `git sparse-checkout set --no-cone ...` 与 `--minimal` 实现极简拉取。
 
-**跨平台与 Antigravity `2.33.0+` 说明**：已覆盖 Antigravity `2.30.x` ~ `2.36.0+`（macOS `LaunchAgent`、Windows `schtasks`/快捷方式、Linux `systemd --user`/`.desktop`）。`2.33.0+` 默认关闭 `DevToolsActivePort`，需 `--remote-debugging-port=0` 启动——macOS 默认单图标模式仅在冷启动前 `12s`（自动更新 `25s`）内接力补参，不中断运行中的会话；Windows / Linux 自动写入快捷方式或 `.desktop` 并兼容 `~/.antigravity/argv.json`。
+**跨平台与 Antigravity `2.33.0+` 说明**：已覆盖 Antigravity `2.30.x` ~ `2.37.0+`（macOS `LaunchAgent`、Windows `schtasks`/快捷方式、Linux `systemd --user`/`.desktop`）。`2.33.0+` 默认关闭 `DevToolsActivePort`，需 `--remote-debugging-port=0` 启动——macOS 默认单图标模式仅在冷启动前 `12s`（自动更新 `25s`）内接力补参，不中断运行中的会话；Windows / Linux 自动写入快捷方式或 `.desktop` 并兼容 `~/.antigravity/argv.json`。
 
 </details>
 
@@ -296,6 +296,6 @@ antigravity-codex-theme/
 
 ## English Overview
 
-`antigravity-codex-theme` brings Codex light & dark themes, custom local fonts (local font discovery for global or split UI / Chat / Code scopes), Chinese UI / Swarm Board / Electron native context menu localization (`2,100+` entries), and `5h`/`7d` model quota display (independent sidebar and panel toggles, 6×6 styles, paused `5h` display, and single-click jump to analytics) to Google Antigravity (`2.30.x` – `2.36.0+`) without modifying the application bundle.
+`antigravity-codex-theme` brings Codex light & dark themes, custom local fonts (local font discovery for global or split UI / Chat / Code scopes), Chinese UI / Swarm Board / Electron native context menu localization (`2,100+` entries), and `5h`/`7d` model quota display (independent sidebar and panel toggles, 6×6 styles, paused `5h` display, and single-click jump to analytics) to Google Antigravity (`2.30.x` – `2.37.0+`) without modifying the application bundle.
 
 It also includes an embedded **Settings → Codex Theme** panel with live self-updates, multi-pane live session telemetry (adaptive wrapping, split-screen tracking, and optional read-only SSH Remote), plus optional **Usage & Analytics** (local usage summary, trend & `tok/s` speed charts, 7×24 / 26w heatmaps, breakdown charts, and paginated per-request logs), **Sidebar Activity View** (`Opt+Cmd+U` / `Ctrl+Alt+U`), and **Prompt Suggestions**. Built as 42 modules with 183 `node:test` unit tests (Node.js `>= 22.13.0`, macOS / Windows / Linux, MIT License).
