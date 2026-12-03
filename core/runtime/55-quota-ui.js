@@ -626,14 +626,17 @@
         try {
           if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
             const cs = window.getComputedStyle(el);
-            if (cs && (cs.display === 'flex' || cs.display === 'inline-flex')) {
-              return cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse';
+            if (cs && cs.display) {
+              if (cs.display === 'flex' || cs.display === 'inline-flex') {
+                return cs.flexDirection !== 'column' && cs.flexDirection !== 'column-reverse';
+              }
+              return false;
             }
           }
         } catch {}
         const cls = typeof el.className === 'string' ? el.className : '';
         if (!cls) return false;
-        const tokens = cls.split(/\s+/);
+        const tokens = cls.trim().split(/\s+/);
         return (
           (tokens.includes('flex') || tokens.includes('inline-flex')) &&
           !tokens.includes('flex-col') &&
@@ -642,19 +645,27 @@
       }
 
       function resolveQuotaMountTarget(settingsBtn) {
-        const parent = settingsBtn && settingsBtn.parentElement;
-        if (!settingsBtn || !parent) return null;
-        const grandParent = parent.parentElement;
-        if (
-          grandParent &&
-          grandParent !== document.body &&
-          grandParent !== document.documentElement &&
-          isHorizontalFlexRow(parent) &&
-          !isHorizontalFlexRow(grandParent)
+        const directParent = settingsBtn && settingsBtn.parentElement;
+        if (!settingsBtn || !directParent) return null;
+        let anchor = settingsBtn;
+        let parent = directParent;
+        for (
+          let depth = 0;
+          depth < 3 &&
+          parent &&
+          parent.parentElement &&
+          parent.parentElement !== document.body &&
+          parent.parentElement !== document.documentElement &&
+          isHorizontalFlexRow(parent);
+          depth++
         ) {
-          return { parent: grandParent, anchor: parent };
+          anchor = parent;
+          parent = parent.parentElement;
         }
-        return { parent, anchor: settingsBtn };
+        if (parent !== directParent && !isHorizontalFlexRow(parent)) {
+          return { parent, anchor };
+        }
+        return { parent: directParent, anchor: settingsBtn };
       }
 
       function ensureQuotaMount() {

@@ -777,3 +777,94 @@ test('60-i18n-engine translates Antigravity 2.36.0 UI strings, native menu items
     h.cleanup();
   }
 });
+
+test('Antigravity 2.37.0: localizes connectors popover, remote automation chat card, shared session strings, and scopes short words safely', () => {
+  const staticAndDynamicCases = [
+    ['Sign In', '登录'],
+    ['Sign in', '登录'],
+    ['No connectors available in this project', '此项目中没有可用的连接器'],
+    ['Loading connectors…', '正在加载连接器…'],
+    ['Turned off by your admin', '已被管理员停用'],
+    ['Needs sign-in', '需要登录'],
+    ['Not responding', '无响应'],
+    ['Starting…', '正在启动…'],
+    ['Paste a code instead', '改为粘贴授权码'],
+    [' on for this conversation', ' 个已在此对话启用'],
+    ['3 tools · sign in for more', '3 个工具 · 登录以启用更多'],
+    ['1 tool · sign in for more', '1 个工具 · 登录以启用更多'],
+    ['No connectors match “github”', '没有匹配“github”的连接器'],
+    ['Create with Prompt', '用提示词创建'],
+    ['Set up remote automation in chat', '在对话中设置远程自动化'],
+    ['Set up or change a remote automation in chat', '在对话中设置或修改远程自动化'],
+    [
+      'Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.',
+      '描述需要执行的任务与时间，智能体会补充询问细节并为您配置计划任务。'
+    ],
+    ['Set up in chat', '在对话中设置'],
+    ['Edit in chat', '在对话中编辑'],
+    ['Copy thread link', '复制话题链接'],
+    ['Copied thread link', '已复制话题链接'],
+    ['Thread link copied', '话题链接已复制'],
+    ['Quoted message', '引用的消息'],
+    ['Accept all', '全部接受'],
+    ['Accept All', '全部接受'],
+    ['Reject all', '全部拒绝'],
+    ['Reject All', '全部拒绝'],
+    ['Thinking for 12s…', '正在思考 12s…'],
+    ['Thinking for 4s', '正在思考 4s']
+  ];
+
+  const nodes = staticAndDynamicCases.map(([input]) => ({ nodeType: 3, nodeValue: input, parentElement: mkEl() }));
+
+  // Scoped 2.37.0 single words & split sign-in nodes must translate ONLY inside their target containers
+  const manageBtn = mkEl({
+    tagName: 'BUTTON',
+    attrs: { 'data-testid': 'composer-connectors-manage' },
+    closestMatchers: ['[data-testid="composer-connectors-manage"]']
+  });
+  const manageNode = { nodeType: 3, nodeValue: 'Manage', parentElement: manageBtn };
+
+  const mentionHdr = mkEl({
+    tagName: 'DIV',
+    attrs: { 'data-testid': 'chat-mention-section-header' },
+    closestMatchers: ['[data-testid="chat-mention-section-header"]']
+  });
+  const agentsNode = { nodeType: 3, nodeValue: 'Agents', parentElement: mentionHdr };
+  const peopleNode = { nodeType: 3, nodeValue: 'People', parentElement: mentionHdr };
+
+  const signInBox = mkEl({
+    tagName: 'DIV',
+    attrs: { 'data-testid': 'composer-connector-sign-in' },
+    closestMatchers: ['[data-testid="composer-connector-sign-in"]']
+  });
+  const signInPre = { nodeType: 3, nodeValue: 'Finish signing in to ', parentElement: signInBox };
+  const signInPost = { nodeType: 3, nodeValue: ' in your browser.', parentElement: signInBox };
+
+  // Unscoped generic nodes must NOT be translated to prevent false positives on repo/folder/branch labels
+  const plainManage = { nodeType: 3, nodeValue: 'Manage', parentElement: mkEl() };
+  const plainAgents = { nodeType: 3, nodeValue: 'Agents', parentElement: mkEl() };
+  const plainPeople = { nodeType: 3, nodeValue: 'People', parentElement: mkEl() };
+
+  const h = runI18nHarness({
+    nodes: [...nodes, manageNode, agentsNode, peopleNode, signInPre, signInPost, plainManage, plainAgents, plainPeople]
+  });
+  try {
+    for (let i = 0; i < staticAndDynamicCases.length; i++) {
+      assert.equal(
+        nodes[i].nodeValue,
+        staticAndDynamicCases[i][1],
+        `2.37.0 translation mismatch for ${staticAndDynamicCases[i][0]}`
+      );
+    }
+    assert.equal(manageNode.nodeValue, '管理');
+    assert.equal(agentsNode.nodeValue, '智能体');
+    assert.equal(peopleNode.nodeValue, '成员');
+    assert.equal(signInPre.nodeValue, '请在浏览器中完成 ');
+    assert.equal(signInPost.nodeValue, ' 的登录。');
+    assert.equal(plainManage.nodeValue, 'Manage', 'Unscoped Manage must stay untranslated');
+    assert.equal(plainAgents.nodeValue, 'Agents', 'Unscoped Agents must stay untranslated');
+    assert.equal(plainPeople.nodeValue, 'People', 'Unscoped People must stay untranslated');
+  } finally {
+    h.cleanup();
+  }
+});

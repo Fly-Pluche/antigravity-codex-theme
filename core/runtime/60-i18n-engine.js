@@ -170,6 +170,8 @@
     const RE_SYSTEM_DEFAULT_APP = /^System default\s*\((.+)\)$/i;
     const RE_DELETE_ENTITY = /^Delete\s+(project|workspace|group|conversation)$/i;
     const RE_TOOLS = /^(\d+)\s+tools?$/i;
+    const RE_TOOLS_SIGN_IN = /^(\d+)\s+tools?\s*·\s*sign in for more$/i;
+    const RE_NO_CONNECTORS_MATCH = /^No connectors match\s+[“"](.+)[”"]$/i;
     const RE_DEMOTED = /^(\d+)\s+demoted$/i;
     const RE_EXCLUDED = /^(\d+)\s+excluded$/i;
     const RE_TOOLS_EXCLUDED = /^(\d+)\s+tools?\s+excluded$/i;
@@ -185,7 +187,7 @@
     const RE_WORKED_FOR_UPDATES = /^Worked for\s+([<0-9smhd\s]+?)\s*·\s*(\d+)\s+updates?$/i;
     const RE_WORKED_FOR = /^Worked for\s+([<0-9smhd]+(?:\s+\d+[smhd])*)$/i;
     const RE_THOUGHT_FOR = /^Thought for\s+([<0-9smhd]+(?:\s+\d+[smhd])*)$/i;
-    const RE_THINKING_FOR = /^Thinking for\s+([<0-9smhd]+(?:\s+\d+[smhd])*)$/i;
+    const RE_THINKING_FOR = /^Thinking for\s+([<0-9smhd]+(?:\s+\d+[smhd])*)(…|\.\.\.)?$/i;
     const RE_RUNNING_FOR = /^Running\s+for\s+([<0-9smhd]+(?:\s+\d+[smhd])*)$/i;
     const RE_EPHEMERAL_SUMMARY =
       /^(Explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|Ran\s+(?:\d+\s+)?commands?|Edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?)(?:,\s*(explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|ran\s+(?:\d+\s+)?commands?|edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?))*$/i;
@@ -575,6 +577,19 @@
           return trimmed === 'in this project' ? '当前项目' : '当前工作区';
         }
       }
+      if (trimmed === 'Manage' && baseVal === undefined && contextEl.closest('[data-testid="composer-connectors-manage"]')) {
+        return '管理';
+      }
+      if ((trimmed === 'Agents' || trimmed === 'People') && baseVal === undefined && contextEl.closest('[data-testid="chat-mention-section-header"]')) {
+        return trimmed === 'Agents' ? '智能体' : '成员';
+      }
+      if (
+        (trimmed === 'Finish signing in to' || trimmed === 'in your browser.' || trimmed === 'in your browser') &&
+        baseVal === undefined &&
+        contextEl.closest('[data-testid="composer-connector-sign-in"]')
+      ) {
+        return trimmed === 'Finish signing in to' ? '请在浏览器中完成' : '的登录。';
+      }
       return baseVal;
     }
 
@@ -657,6 +672,8 @@
         if (mSecs) return replaceTrimmed(raw, trimmed, mSecs[1] + ' 秒');
         const mFilesChg = trimmed.match(RE_FILES_CHANGED);
         if (mFilesChg) return replaceTrimmed(raw, trimmed, mFilesChg[1] + ' 个文件变更');
+        const mToolsSignIn = trimmed.match(RE_TOOLS_SIGN_IN);
+        if (mToolsSignIn) return replaceTrimmed(raw, trimmed, mToolsSignIn[1] + ' 个工具 · 登录以启用更多');
         const mTools = trimmed.match(RE_TOOLS);
         if (mTools) return replaceTrimmed(raw, trimmed, mTools[1] + ' 个工具');
         const mDemoted = trimmed.match(RE_DEMOTED);
@@ -723,7 +740,7 @@
         const mThought = trimmed.match(RE_THOUGHT_FOR);
         if (mThought) return replaceTrimmed(raw, trimmed, '已思考 ' + mThought[1]);
         const mThinking = trimmed.match(RE_THINKING_FOR);
-        if (mThinking) return replaceTrimmed(raw, trimmed, '正在思考 ' + mThinking[1]);
+        if (mThinking) return replaceTrimmed(raw, trimmed, '正在思考 ' + mThinking[1] + (mThinking[2] || ''));
         const mSwarmTo = trimmed.match(RE_SWARM_TO);
         if (mSwarmTo && (isSwarmFrame || mSwarmTo[1].startsWith('@'))) {
           return replaceTrimmed(raw, trimmed, '发给 ' + mSwarmTo[1]);
@@ -738,6 +755,11 @@
         const mSwarmFrom = trimmed.match(RE_SWARM_FROM);
         if (mSwarmFrom && (isSwarmFrame || mSwarmFrom[1].startsWith('@'))) {
           return replaceTrimmed(raw, trimmed, '来自 ' + mSwarmFrom[1]);
+        }
+      } else if (firstUpper === 'N') {
+        const mNoConn = trimmed.match(RE_NO_CONNECTORS_MATCH);
+        if (mNoConn) {
+          return replaceTrimmed(raw, trimmed, '没有匹配“' + mNoConn[1] + '”的连接器');
         }
       } else if (firstUpper === 'O') {
         const mOpenHandle = trimmed.match(RE_SWARM_OPEN_HANDLE);

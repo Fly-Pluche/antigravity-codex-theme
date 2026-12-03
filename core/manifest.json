@@ -1,6 +1,6 @@
 {
   "name": "antigravity-codex-theme",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "minNodeVersion": "22.13.0",
   "fullMetricsNodeVersion": "22.13.0",
   "files": {
@@ -25,7 +25,7 @@
       "bytes": 2123
     },
     "daemon/paths.mjs": {
-      "sha256": "2377799359b7da9be932af3a93ed13bc2eeaa099e5a4cb2dd831def044d934ce",
+      "sha256": "a25fd21e7822baf535ff074bdc2cc3f109128d2edb82210c5916a56454d20ed3",
       "bytes": 29017
     },
     "daemon/prompt-suggest.mjs": {
@@ -57,11 +57,11 @@
       "bytes": 40664
     },
     "i18n.json": {
-      "sha256": "f02241a263ab0940e9373db3688bff2945672babb03e2f360343d689d480949a",
-      "bytes": 129327
+      "sha256": "6cad595d739e54a0100ec886d3993ffd46ed1eb722982b6274c8d4d08eec4f09",
+      "bytes": 130618
     },
     "installer/cdp-launch.mjs": {
-      "sha256": "963d682eec9b1be6fa32cb7079d4e55d684102f48bdda45147b7d17b072aab8c",
+      "sha256": "15cb81ed52a18bc2d4881b5094a8849c335b2da5dbdc6c2937c2aa26ac1a9db9",
       "bytes": 28826
     },
     "installer/env.mjs": {
@@ -81,7 +81,7 @@
       "bytes": 21703
     },
     "runtime/00-head.js": {
-      "sha256": "f7d353f95fef49d63c03dd75e534b12b5943ce50c77ead39412eb4b7ae3e93a4",
+      "sha256": "7bc5f6575bf22a30ccc951901f203bb33d2512272dec24252bcb2b5dd554b9be",
       "bytes": 20908
     },
     "runtime/10-guards.js": {
@@ -105,12 +105,12 @@
       "bytes": 71248
     },
     "runtime/55-quota-ui.js": {
-      "sha256": "94063e384a3a6ff035392a8264b735448a37d75553b08dd768ca66e4e12948d7",
-      "bytes": 52889
+      "sha256": "36484a526ed95266286f73eee7aaca3d3371af3ee51787d29155edeb1a31dcdf",
+      "bytes": 53219
     },
     "runtime/60-i18n-engine.js": {
-      "sha256": "7d187cf28204eebaa9f06dd6b4d4e37af5457ca5205d49668d322271a84dfb1f",
-      "bytes": 59337
+      "sha256": "c79608217998751aa7ee5530e0cd2508e2008a2d27df4a02413fa5a2d8bc434e",
+      "bytes": 60671
     },
     "runtime/65-activity-view.js": {
       "sha256": "4654aff4553c24778f11cd01e037173d92c4ae8b95862ff2705641d5a23f0cf5",
@@ -153,8 +153,8 @@
       "bytes": 28034
     },
     "styles/35-quota.css": {
-      "sha256": "fd5887b1e0f4fdc9180c137c43e37815343f2520cd62bccb6ce804d3da95b87c",
-      "bytes": 13187
+      "sha256": "0e5f0917e01c5ea3d51248c7ead11e2db2352d5870f10ec7587fa14416d745e4",
+      "bytes": 12778
     },
     "styles/38-activity-view.css": {
       "sha256": "f70b7efe7abc55fa077feca9e4a576bf9db69140f76fd4c7a4a7417ec37e3ded",
