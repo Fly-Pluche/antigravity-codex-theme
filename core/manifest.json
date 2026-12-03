@@ -13,8 +13,8 @@
       "bytes": 10497
     },
     "daemon/cdp-bridge.mjs": {
-      "sha256": "8e7356943be50d756441c8a2915fe2436c9cbf21c3840e690d5d87954250400f",
-      "bytes": 65112
+      "sha256": "11d44abc2a414f4bac16087f772f0c11fd865195589288792b41e98383e5cb9d",
+      "bytes": 65349
     },
     "daemon/cdp-relaunch.mjs": {
       "sha256": "a26fbdc61ea7ec95871e1d7ce1b25b78c3ecfcdbcc677cadbd3d59108897d8e3",
@@ -41,8 +41,8 @@
       "bytes": 21970
     },
     "daemon/ssh-remote.mjs": {
-      "sha256": "6be0da34d9b0a78449ed34bceba5b11c087d884d9c6fa1519b1502052b49ab1a",
-      "bytes": 33526
+      "sha256": "4a24219f2fc4a5c3fa192fcd0f01f6e2c0d6b00e4fe968d2cde882cfbc27a72f",
+      "bytes": 37172
     },
     "daemon/telemetry-renderer.mjs": {
       "sha256": "59853b3f7829b7d3443a28bae49fae014bbd8d7abda331179531d39481cc3c1e",
@@ -53,8 +53,8 @@
       "bytes": 15871
     },
     "daemon/usage-analytics.mjs": {
-      "sha256": "71814caa9fc50a13ba52e29a8d8c51c4002f734e0924253b6db046e97bb37431",
-      "bytes": 40664
+      "sha256": "bad6b743ea1f61228799254e709356c0563a3baec66f239a530c587a584be55e",
+      "bytes": 44120
     },
     "i18n.json": {
       "sha256": "6cad595d739e54a0100ec886d3993ffd46ed1eb722982b6274c8d4d08eec4f09",
@@ -69,8 +69,8 @@
       "bytes": 13514
     },
     "installer/features.mjs": {
-      "sha256": "dbc617477292ef6921c517d99b9a44c340b0e89732ab45f93a3313c6984cf3e5",
-      "bytes": 7813
+      "sha256": "aaa94ad9aaf51df94a8ce19f9abf4c5c03aa1d0564565a37b94ec58cd17dc664",
+      "bytes": 7815
     },
     "installer/manifest.mjs": {
       "sha256": "4001613efc367581f47aa39e7080f39466810a38aff58c373eb654e54da5a651",
@@ -117,8 +117,8 @@
       "bytes": 94647
     },
     "runtime/68-usage-analytics.js": {
-      "sha256": "1fcfef1aed5618e327da7953d46e600a2cb1537db2cc97db3bc9d34c578fb121",
-      "bytes": 73040
+      "sha256": "51a32fd17b558be60be4f0fd13a8c47863262f16dfe58c16f6f3656b709a4470",
+      "bytes": 74760
     },
     "runtime/70-prompt-suggestions.js": {
       "sha256": "3c79b0f052fb910e48032839b136f50921e433cc334573dba0000ac6eee5e75e",

@@ -6,8 +6,10 @@ import path from 'node:path';
 import http from 'node:http';
 import vm from 'node:vm';
 import { EventEmitter } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { CACHE_SCHEMA_VERSION, createUsageAnalyticsReader } from '../core/daemon/usage-analytics.mjs';
+import { createSshRemoteController, REMOTE_PY_EXTRACTOR } from '../core/daemon/ssh-remote.mjs';
 import { createBundleController, sanitizeConfigPatch } from '../core/daemon/paths.mjs';
 import { createCdpManager } from '../core/daemon/cdp-bridge.mjs';
 
@@ -89,6 +91,63 @@ function createDb(dir, dbId, { created, project = 'workspace', steps = [], rows 
 function reader(cacheFile = null, Db = DatabaseSync) {
   return createUsageAnalyticsReader({ getDatabaseSync: () => Db, cacheFile });
 }
+
+test('SSH analytics reads filtered SQLite snapshots, reuses unchanged rollups and invalidates a removed fork parent', async t => {
+  if (spawnSync('python3', ['--version']).status !== 0) return t.skip('python3 not installed');
+  const home = tempDir(t);
+  const dir = path.join(home, '.gemini', 'antigravity', 'conversations');
+  fs.mkdirSync(dir, { recursive: true });
+  const script = path.join(home, 'metrics_reader.py');
+  fs.writeFileSync(script, REMOTE_PY_EXTRACTOR);
+  const secret = 'private-error-and-prompt';
+  const parent = createDb(dir, id(1), { created: nowMs, rows: [generation(0)] });
+  const fork = createDb(dir, id(2), {
+    created: nowMs, project: 'remote-project', refs: [[id(1), 0]],
+    steps: [[1, 15, nowMs]],
+    rows: [generation(0), Buffer.concat([generation(2), proto([[99, secret]])])]
+  });
+  const db = new DatabaseSync(fork);
+  db.exec('ALTER TABLE steps ADD COLUMN step_payload BLOB');
+  db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?)').run(3, 14, null, proto([[19, proto([[2, secret]])]]));
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(2, proto([[2, 4], [1, proto([
+    [4, proto([[2, 5]])], [17, proto([[3, secret]])], [21, model]
+  ])]]));
+  db.close();
+
+  let connections = 0;
+  const ctrl = createSshRemoteController({ spawnImpl() {
+    connections++;
+    return spawn('python3', ['-u', script, '--serve'], { env: { ...process.env, HOME: home } });
+  } });
+  t.after(() => ctrl.stop());
+  const cfg = { enabled: true, modules: { sshRemote: true }, sshHosts: ['test-host'] };
+  assert.equal(ctrl.requestUsage('unlisted', { usage: 'list' }, cfg), null);
+  assert.equal(ctrl.requestUsage('test-host', { usage: 'list' }, { ...cfg, modules: {} }), null);
+  assert.equal(connections, 0);
+  const request = async req => {
+    const response = await ctrl.requestUsage('test-host', req, cfg);
+    assert.doesNotMatch(JSON.stringify(response), new RegExp(Buffer.from(secret).toString('hex')));
+    return response;
+  };
+  const get = reader().getRemoteUsageAnalytics;
+  const opts = { nowMs, range: '7d' };
+  const first = await get('test-host', request, opts);
+  assert.equal(first.scanStats.parsedDbs, 2);
+  assert.equal(first.kpis.totalTok, 405);
+  assert.equal(first.kpis.userTurns, 1);
+  assert.equal(first.logs.errorCount, 1);
+  assert.equal(first.logs.items.find(item => item.errMsg).errMsg, 'Request failed');
+  assert.ok(first.logs.items.every(item => !item.fallbackTitle));
+  assert.ok(first.filterOptions.projects.includes('remote-project'));
+  const cached = await get('test-host', request, { ...opts, logFilter: 'error' });
+  assert.equal(cached.scanStats.cachedDbs, 2);
+  assert.equal(cached.logs.totalMatched, 1);
+  fs.unlinkSync(parent);
+  const updated = await get('test-host', request, opts);
+  assert.equal(updated.scanStats.parsedDbs, 1);
+  assert.equal(updated.kpis.totalTok, 405);
+  assert.equal(connections, 1);
+});
 
 test('real SQLite generation and step metadata produce day-level KPI, model, effort and workspace totals', async t => {
   const dir = tempDir(t);

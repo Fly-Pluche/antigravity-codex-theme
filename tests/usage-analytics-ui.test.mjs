@@ -340,6 +340,51 @@ test('analytics and Codex Theme share a native Settings dialog and release pendi
   assert.equal(h.sidebar.listeners.length + h.document.listeners.length + h.windowEvents.listeners.length, 0);
 });
 
+test('host selector switches the analytics query and keeps local chat links and quota in the local view', async () => {
+  const h = harness({ zh: true });
+  h.sandbox.MODULES.sshRemote = true;
+  h.sandbox.boot.userConfig.sshHosts = ['node032', 'node033'];
+  h.load('68-usage-analytics.js');
+  h.run('mountUsageAnalytics()');
+  h.document.getElementById('ag-analytics-nav-btn').click();
+  const pane = h.document.getElementById('ag-analytics-pane');
+  const localRequest = h.requests.at(-1);
+  assert.equal(localRequest.host, '');
+  assert.match(pane.innerHTML, /<option value="">本机<\/option>/);
+  assert.match(pane.innerHTML, /<option value="node033">node033<\/option>/);
+
+  const select = pane.appendChild(new Element('select'));
+  select.setAttribute('data-ua-control', 'host');
+  select.value = 'node032';
+  select.dispatch('change');
+  const remoteRequest = h.requests.at(-1);
+  assert.equal(remoteRequest.host, 'node032');
+  h.sandbox.__ag_on_usage_analytics(localRequest.reqId, result());
+  h.sandbox.__ag_on_usage_analytics(remoteRequest.reqId, result());
+  await flush();
+  assert.match(pane.innerHTML, /对话 035704af/);
+  assert.match(pane.innerHTML, /<option value="proj">Moonshot<\/option>/);
+  assert.match(pane.innerHTML, /data-ua-value="project:proj"[^>]*><span class="ag-ua-d-l">.*?title="Moonshot">Moonshot/);
+  assert.match(pane.innerHTML, /Moonshot · 对话 035704af/);
+  assert.doesNotMatch(pane.innerHTML, /ag-ua-quota-strip|Plan the migration/);
+
+  const expand = pane.appendChild(new Element('button'));
+  expand.setAttribute('data-ua-action', 'expand-log');
+  expand.setAttribute('data-ua-value', result().logs.items[0].id);
+  expand.click();
+  assert.match(pane.innerHTML, /只看此对话请求/);
+  assert.doesNotMatch(pane.innerHTML, /data-ua-action="open"/);
+
+  select.value = '';
+  select.dispatch('change');
+  const next = h.requests.at(-1);
+  assert.equal(next.host, '');
+  h.sandbox.__ag_on_usage_analytics(next.reqId, result());
+  await flush();
+  assert.match(pane.innerHTML, /ag-ua-quota-strip|Plan the migration/);
+  h.cleanup();
+});
+
 test('clicking sidebar #ag-quota directly opens Analytics from a closed Settings dialog with no hover pill', async () => {
   const h = harness({ zh: true });
   h.dialog.remove();
