@@ -238,6 +238,20 @@
 }
 
 /* ---------- sidebar block ---------- */
+/* Fallback guard if #ag-quota shares a horizontal flex row with settings-button */
+:has(> #ag-quota + [data-testid="settings-button"]) {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+:has(> #ag-quota + [data-testid="settings-button"]) > #ag-quota {
+  flex: 0 0 100%;
+  width: 100%;
+}
+:has(> #ag-quota + [data-testid="settings-button"]) > [data-testid="settings-button"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 #ag-quota {
   position: relative;
   display: block;

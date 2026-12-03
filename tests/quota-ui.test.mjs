@@ -1434,3 +1434,69 @@ test('mountQuotaUi renders paused disabled 5h bucket dimmed alongside exhausted 
 
   for (const fn of sandbox.__ag_cleanup_fns) fn();
 });
+
+test('mountQuotaUi hoists #ag-quota above horizontal flex row wrapper around settings-button (Antigravity 2.37.0+)', async () => {
+  const parts = ['00-head.js', '30-antigravity-probe.js', '55-quota-ui.js', '90-tail.js'];
+  const code = parts.map((p) => fs.readFileSync(path.join(RUNTIME_DIR, p), 'utf8')).join('\n');
+
+  const head = new FakeElement('HEAD');
+  const body = new FakeElement('BODY');
+  body._isRoot = true;
+  const sidebarRoot = new FakeElement('DIV', { className: 'h-full w-full flex flex-col pb-2 bg-sidebar' });
+  const footerCol = new FakeElement('DIV', { className: 'flex flex-col gap-px pt-2 px-2' });
+  const settingsRow = new FakeElement('DIV', { className: 'flex items-center min-w-0' });
+  const settingsBtn = new FakeElement('BUTTON', { 'data-testid': 'settings-button', textContent: 'Settings' });
+  settingsRow.appendChild(settingsBtn);
+  footerCol.appendChild(settingsRow);
+  sidebarRoot.appendChild(footerCol);
+  body.appendChild(sidebarRoot);
+
+  const cloudCodeService = {
+    async retrieveUserQuotaSummary() {
+      return SAMPLE_QUOTA_RESPONSE;
+    }
+  };
+  sidebarRoot.__reactFiber$test = { memoizedProps: { value: { core: { cloudCodeService } } }, return: null };
+
+  const fakeDoc = {
+    head, body, hidden: false, documentElement: new FakeElement('HTML'),
+    getElementById: (id) => head.querySelector('#' + id) || body.querySelector('#' + id),
+    createElement: (tag) => new FakeElement(tag),
+    getElementsByTagName: (t) => (t === 'head' ? [head] : []),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    addEventListener() {}, removeEventListener() {}
+  };
+  const sandbox = {
+    Date,
+    __AG_BOOT_PAYLOAD__: {
+      version: '1.5.0-test', platform: 'win32', enabled: true, cssText: '', customCss: '', themeVars: {}, i18nDict: {},
+      quotaStyle: 'segments',
+      quotaOtherStyle: 'lines',
+      modules: { theme: false, i18n: true, metrics: false, quota: false, quotaSidebar: true, promptSuggestions: false, deadlockHealer: false, zoomShortcuts: false },
+      selectors: {}, userConfig: { quotaStyle: 'segments', quotaOtherStyle: 'lines', modules: { i18n: true, quota: false, quotaSidebar: true } }, customJs: ''
+    },
+    location: { pathname: '/', href: 'http://127.0.0.1/', search: '' },
+    navigator: { platform: 'Win32', onLine: true },
+    history: { pushState() {}, replaceState() {} },
+    innerWidth: 1280, innerHeight: 900, document: fakeDoc,
+    addEventListener() {}, removeEventListener() {},
+    setInterval: () => 1, clearInterval() {}, setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {},
+    requestAnimationFrame: () => 1,
+    MutationObserver: class { observe() {} disconnect() {} },
+    console
+  };
+  sandbox.window = sandbox;
+  sandbox.top = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(`const __AG_BOOT_PAYLOAD__ = globalThis.__AG_BOOT_PAYLOAD__;\n${code}`, sandbox);
+  await new Promise((r) => setImmediate(r));
+
+  const quotaEl = fakeDoc.getElementById('ag-quota');
+  assert.ok(quotaEl, '#ag-quota must mount');
+  assert.equal(quotaEl.parentElement, footerCol, '#ag-quota must mount inside the vertical footer column, not the horizontal row wrapper');
+  assert.equal(quotaEl.nextElementSibling, settingsRow, '#ag-quota must be inserted right before the settings row wrapper');
+  assert.equal(settingsRow.children.length, 1, 'Horizontal settings row wrapper must keep only settings-button');
+
+  for (const fn of sandbox.__ag_cleanup_fns) fn();
+});
