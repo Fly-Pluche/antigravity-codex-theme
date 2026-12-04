@@ -2641,3 +2641,258 @@ test('Intra-section drag-and-drop reordering: pure helpers, same-section reorder
 
   for (const fn of sandbox.__ag_cleanup_fns) fn();
 });
+
+test('Renaming a conversation in Activity View stays in Activity View via inline rename input and forwards commit/cancel to native input', () => {
+  const runtimeDir = path.join(ROOT_DIR, 'core', 'runtime');
+  const code = ['00-head.js', '65-activity-view.js', '90-tail.js']
+    .map((f) => fs.readFileSync(path.join(runtimeDir, f), 'utf8'))
+    .join('\n');
+
+  const elementsById = new Map();
+  const docAttrs = new Map();
+  const observers = [];
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      get id() { return attrs.get('id') || ''; },
+      set id(v) {
+        const prev = attrs.get('id');
+        if (prev && elementsById.get(prev) === el) elementsById.delete(prev);
+        attrs.set('id', String(v));
+        if (v) elementsById.set(String(v), el);
+      },
+      type: '',
+      value: '',
+      className: '',
+      hidden: false,
+      scrollTop: 0,
+      innerHTML: '',
+      textContent: '',
+      style: {},
+      parentElement: null,
+      parentNode: null,
+      children,
+      focused: false,
+      selected: false,
+      focus() { this.focused = true; },
+      select() { this.selected = true; },
+      setAttribute(k, v) { if (k === 'id') this.id = v; else attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentElement = el; c.parentNode = el; children.push(c); return c; },
+      insertBefore(c, ref) {
+        c.parentElement = el;
+        c.parentNode = el;
+        const i = children.indexOf(ref);
+        if (i === -1) children.push(c);
+        else children.splice(i, 0, c);
+        return c;
+      },
+      remove() {
+        if (this.parentElement) {
+          const i = this.parentElement.children.indexOf(this);
+          if (i !== -1) this.parentElement.children.splice(i, 1);
+          this.parentElement = null;
+          this.parentNode = null;
+        }
+        if (this.id && elementsById.get(this.id) === this) elementsById.delete(this.id);
+      },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      removeEventListener(t, fn) {
+        const list = listeners.get(t);
+        if (!list) return;
+        const i = list.indexOf(fn);
+        if (i !== -1) list.splice(i, 1);
+      },
+      dispatch(t, ev = {}) {
+        const list = listeners.get(t) || [];
+        const full = Object.assign({ preventDefault() {}, stopPropagation() {}, target: el }, ev);
+        for (const fn of list) fn(full);
+        return full;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    if (id) el.id = id;
+    return el;
+  }
+
+  const headEl = makeEl('head');
+  const bodyEl = makeEl('body');
+  const headerRow = makeEl('div');
+  const searchBtn = makeEl('button');
+  searchBtn.setAttribute('data-testid', 'sidebar-search-button');
+  headerRow.appendChild(searchBtn);
+  const listParent = makeEl('div');
+  const listEl = makeEl('div');
+  listEl.setAttribute('data-testid', 'conversation-list-sidebar');
+  listParent.appendChild(listEl);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cid = '99999999-9999-9999-9999-999999999991';
+  let nativeInp = null;
+  const nativeEvents = [];
+  const nativeRow = makeEl('div');
+  nativeRow.setAttribute('data-testid', 'conversation-row-sidebar');
+  nativeRow.setAttribute('data-cascade-id', cid);
+  nativeRow.dispatchEvent = () => true;
+  nativeRow.querySelector = (sel) => (sel === 'input' ? nativeInp : null);
+
+  const storeState = {
+    sideBar: { isOpen: true },
+    conversation: { convoState: { cascadeId: '' }, localLastViewedTimes: { [cid]: nowSec } },
+    sidebarProjects: { projects: [] },
+    trajectorySummaries: {
+      indexes: { topLevel: { [cid]: true }, active: {}, pinned: {}, archived: {}, serverUnread: {}, hasWaitingSteps: {} },
+      summaries: {
+        [cid]: {
+          summary: 'Original Chat Title',
+          status: 1,
+          lastModifiedTime: { seconds: String(nowSec - 15), nanos: 0 },
+          annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } },
+          trajectoryMetadata: { projectId: 'outside-of-project' }
+        }
+      }
+    }
+  };
+  listEl.__reactFiber$test = {
+    memoizedProps: { value: { store: { getState: () => storeState, subscribe: () => () => {} } } },
+    return: null
+  };
+
+  class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+  }
+
+  const sandbox = {
+    Event: FakeEvent,
+    MouseEvent: FakeEvent,
+    KeyboardEvent: FakeEvent,
+    FocusEvent: FakeEvent,
+    location: { pathname: '/', href: 'https://127.0.0.1/', search: '' },
+    navigator: { platform: 'MacIntel', onLine: true },
+    history: { pushState() {}, replaceState() {} },
+    document: {
+      head: headEl,
+      body: bodyEl,
+      hidden: false,
+      documentElement: {
+        style: { removeProperty() {} },
+        setAttribute: (k, v) => docAttrs.set(k, String(v)),
+        getAttribute: (k) => docAttrs.get(k) ?? null,
+        removeAttribute: (k) => docAttrs.delete(k)
+      },
+      getElementById: (id) => elementsById.get(id) || null,
+      createElement: (t) => makeEl(t),
+      getElementsByTagName: (t) => (t === 'head' ? [headEl] : []),
+      querySelector(sel) {
+        if (sel === '[data-testid="sidebar-search-button"]') return searchBtn;
+        if (sel === '[data-testid="conversation-list-sidebar"]') return listEl;
+        if (sel === `[data-testid="conversation-row-sidebar"][data-cascade-id="${cid}"]`) return nativeRow;
+        return null;
+      },
+      querySelectorAll: (sel) => (sel === '[data-testid="conversation-row-sidebar"]' ? [nativeRow] : []),
+      createTreeWalker: () => ({ nextNode: () => false }),
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; this.target = null; observers.push(this); }
+      observe(t) { this.target = t; }
+      disconnect() { this.target = null; }
+    },
+    Intl,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+    __AG_BOOT_PAYLOAD__: {
+      version: '1.5.2-inline-rename',
+      platform: 'darwin',
+      enabled: true,
+      preset: 'codex-dark',
+      cssText: '',
+      customCss: '',
+      themeVars: {},
+      i18nDict: {},
+      modules: { theme: false, i18n: false, metrics: false, quota: false, quotaSidebar: false, activityView: true },
+      activityView: { showPriority: true, showPinned: false, showScheduled: false, unreadOnly: false },
+      selectors: {},
+      userConfig: { modules: { activityView: true } },
+      customJs: ''
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.top = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(`const __AG_BOOT_PAYLOAD__ = globalThis.__AG_BOOT_PAYLOAD__;\n${code}`, sandbox);
+
+  sandbox.__ag_set_activity_view_open(true);
+  const panel = elementsById.get('ag-activity-view');
+  // Simulate a real mounted Activity View card with .ag-av-title
+  const cardTop = makeEl('div');
+  const titleEl = makeEl('span');
+  titleEl.textContent = 'Original Chat Title';
+  cardTop.appendChild(titleEl);
+  const liveCard = makeEl('div');
+  liveCard.setAttribute('data-cascade-id', cid);
+  liveCard.setAttribute('draggable', 'true');
+  liveCard.appendChild(cardTop);
+  liveCard.querySelector = (sel) => (sel === '.ag-av-title' ? titleEl : null);
+  panel.querySelectorAll = (sel) => (sel === '.ag-av-card[data-cascade-id]' ? [liveCard] : []);
+
+  // Right-click card -> forwards contextmenu -> Antigravity mounts native rename input
+  panel.dispatch('contextmenu', {
+    clientX: 120,
+    clientY: 200,
+    target: { closest: (sel) => (sel === '.ag-av-card[data-cascade-id]' ? liveCard : null) }
+  });
+  nativeInp = {
+    value: 'Original Chat Title',
+    dispatchEvent(ev) {
+      nativeEvents.push({ type: ev.type, key: ev.key, value: this.value });
+      return true;
+    }
+  };
+  const rowObs = observers.find((o) => o.target === nativeRow);
+  assert.ok(rowObs);
+  rowObs.cb();
+
+  // Activity View MUST stay open! Inline proxy input must be mounted & focused inside cardTop!
+  assert.equal(docAttrs.get('data-ag-activity-open'), 'true', 'Activity View must stay open during Rename');
+  assert.equal(liveCard.getAttribute('data-renaming'), 'true');
+  assert.equal(liveCard.getAttribute('draggable'), 'false');
+  assert.equal(titleEl.style.display, 'none');
+  const proxyInput = cardTop.children.find((c) => c.tagName === 'INPUT');
+  assert.ok(proxyInput, 'Inline rename proxy input should be mounted inside the Activity View card');
+  assert.equal(proxyInput.value, 'Original Chat Title');
+  assert.equal(proxyInput.focused, true);
+  assert.equal(proxyInput.selected, true);
+
+  // Typing & pressing Enter syncs value and dispatches input + Enter keydown to native input, keeping Activity View open
+  proxyInput.value = 'Renamed Title';
+  proxyInput.dispatch('input');
+  proxyInput.dispatch('keydown', { key: 'Enter', code: 'Enter', isComposing: false });
+  assert.equal(nativeInp.value, 'Renamed Title');
+  assert.ok(nativeEvents.some((e) => e.type === 'input' && e.value === 'Renamed Title'));
+  assert.ok(nativeEvents.some((e) => e.type === 'keydown' && e.key === 'Enter'));
+  assert.equal(docAttrs.get('data-ag-activity-open'), 'true', 'Activity View must remain open after Rename commits');
+  assert.equal(liveCard.getAttribute('data-renaming'), null);
+  assert.equal(titleEl.style.display, '');
+
+  for (const fn of sandbox.__ag_cleanup_fns) fn();
+});
