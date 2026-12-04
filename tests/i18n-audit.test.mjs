@@ -896,6 +896,21 @@ test('Antigravity 2.38.0: localizes context indicator, model selector effort hea
       '可将常规步骤分流至 Hydrogen 执行的 Neon 编排模型。保持 Neon 同等质量，消耗更少 Token。'
     ],
     ['Cloud Agents Data', '云端智能体数据'],
+    ['Cloud', '云端'],
+    ['Controls permissions for cloud conversations.', '控制智能体在云端对话中的操作权限。'],
+    ['Your Cloud setting', '当前为您的云端默认设置'],
+    ['Clone from Cloud', '从云端克隆'],
+    ['Open in Cloud', '在云端打开'],
+    ['Search Cloud…', '搜索云端…'],
+    ['The cloud workspace is not running', '云端工作区未运行'],
+    [
+      'No server is listening on port 3000 inside the cloud workspace. Start it, or ask the agent to, then retry.',
+      '云端工作区内的 3000 端口当前没有服务在监听。请先启动服务（或让智能体启动），然后重试。'
+    ],
+    ['Cloud Project (main)', '云端项目 (main)'],
+    ['Sign in to GitHub (Cloud)', '登录 GitHub（云端）'],
+    ['Uses your local files and tools. Schedules only.', '使用您的本地文件与工具，仅支持定时计划。'],
+    ['Runs even when your computer is off. Schedules and events.', '即使电脑关机也能运行，支持定时计划与事件触发。'],
     ['Delete all Cloud Agents data', '删除所有云端智能体数据'],
     ['Delete All Cloud Agents Data?', '删除所有云端智能体数据？'],
     [
@@ -1018,6 +1033,15 @@ test('Antigravity 2.38.0: localizes context indicator, model selector effort hea
     tagName: 'INPUT',
     attrs: { placeholder: 'Search settings', 'aria-label': 'Search settings' }
   });
+  const cloudLocBtn = mkEl({
+    tagName: 'BUTTON',
+    attrs: { 'aria-label': 'Where the agent runs, current: Cloud' }
+  });
+  const cloudProjHdr = mkEl({
+    tagName: 'DIV',
+    closestMatchers: ['[data-testid="project-header"]:not([data-project-icon="archived"])']
+  });
+  const cloudProjectName = { nodeType: 3, nodeValue: 'Cloud', parentElement: cloudProjHdr };
   const credModal = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="credential-modal"]'] });
   const credKey = { nodeType: 3, nodeValue: 'Key', parentElement: credModal };
   const credVal = { nodeType: 3, nodeValue: 'Value', parentElement: credModal };
@@ -1057,9 +1081,10 @@ test('Antigravity 2.38.0: localizes context indicator, model selector effort hea
       credVal,
       credScope,
       pluginPillTxt,
+      cloudProjectName,
       ...unscopedBare
     ],
-    attrEls: [ctxIndBtn, settingsSearchInput]
+    attrEls: [ctxIndBtn, settingsSearchInput, cloudLocBtn]
   });
   try {
     for (let i = 0; i < staticAndDynamicCases.length; i++) {
@@ -1072,6 +1097,8 @@ test('Antigravity 2.38.0: localizes context indicator, model selector effort hea
     assert.equal(ctxIndBtn.getAttribute('aria-label'), '上下文窗口已占用 31%');
     assert.equal(settingsSearchInput.getAttribute('placeholder'), '搜索设置');
     assert.equal(settingsSearchInput.getAttribute('aria-label'), '搜索设置');
+    assert.equal(cloudLocBtn.getAttribute('aria-label'), '智能体运行位置，当前：云端');
+    assert.equal(cloudProjectName.nodeValue, 'Cloud', 'Project named Cloud must stay untranslated');
     assert.equal(credKey.nodeValue, '键名');
     assert.equal(credVal.nodeValue, '值');
     assert.equal(credScope.nodeValue, '作用域');

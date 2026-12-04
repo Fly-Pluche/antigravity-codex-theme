@@ -195,6 +195,9 @@
     const RE_REPLACE_CRED_TITLE = /^Replace\s+(secret|environment variable):\s+(.+)$/i;
     const RE_ADD_CRED_TITLE = /^Add\s+(network secret|environment variable):\s+(.+)$/i;
     const RE_PLUGIN_PILL = /^Plugin:\s+(.+)$/;
+    const RE_NO_SERVER_PORT = /^No server is listening on port\s+(\d+)\s+inside the\s+(cloud|remote)\s+workspace\. Start it, or ask the agent to, then retry\.?$/i;
+    const RE_SURFACE_PROJECT_BRANCH = /^(Cloud|Remote)\s+Project\s*\((.+)\)$/;
+    const RE_SIGN_IN_SURFACE = /^Sign in to\s+(.+?)\s*\((Cloud|Remote)\)$/;
     const RE_DEMOTED = /^(\d+)\s+demoted$/i;
     const RE_EXCLUDED = /^(\d+)\s+excluded$/i;
     const RE_TOOLS_EXCLUDED = /^(\d+)\s+tools?\s+excluded$/i;
@@ -822,7 +825,15 @@
         if (mImpCookies) {
           return replaceTrimmed(raw, trimmed, '无法导入 ' + mImpCookies[1].trim() + ' 的 Cookie。');
         }
+        const mCloudProj = trimmed.match(RE_SURFACE_PROJECT_BRANCH);
+        if (mCloudProj) {
+          return replaceTrimmed(raw, trimmed, (mCloudProj[1] === 'Cloud' ? '云端' : '远程') + '项目 (' + mCloudProj[2].trim() + ')');
+        }
       } else if (firstUpper === 'S') {
+        const mSignInSurf = trimmed.match(RE_SIGN_IN_SURFACE);
+        if (mSignInSurf) {
+          return replaceTrimmed(raw, trimmed, '登录 ' + mSignInSurf[1].trim() + '（' + (mSignInSurf[2] === 'Cloud' ? '云端' : '远程') + '）');
+        }
         const mSeeAll = trimmed.match(RE_SEE_ALL);
         if (mSeeAll) return replaceTrimmed(raw, trimmed, '查看全部 (' + mSeeAll[1] + ')');
         const mBreakdowns = trimmed.match(RE_SHOW_BREAKDOWNS);
@@ -919,6 +930,15 @@
         if (mNoConn) {
           return replaceTrimmed(raw, trimmed, '没有匹配“' + mNoConn[1] + '”的连接器');
         }
+        const mNoSrvPort = trimmed.match(RE_NO_SERVER_PORT);
+        if (mNoSrvPort) {
+          const surfZh = mNoSrvPort[2].toLowerCase() === 'cloud' ? '云端' : '远程';
+          return replaceTrimmed(
+            raw,
+            trimmed,
+            surfZh + '工作区内的 ' + mNoSrvPort[1] + ' 端口当前没有服务在监听。请先启动服务（或让智能体启动），然后重试。'
+          );
+        }
         const mNeverAllow = trimmed.match(RE_NEVER_ALLOW_APP);
         if (
           mNeverAllow &&
@@ -948,6 +968,10 @@
         if (firstUpper === 'R') {
           const mRenderFile = trimmed.match(RE_SWARM_RENDERING_FILE);
           if (mRenderFile) return replaceTrimmed(raw, trimmed, '正在渲染 ' + mRenderFile[1] + '…');
+          const mRemProj = trimmed.match(RE_SURFACE_PROJECT_BRANCH);
+          if (mRemProj) {
+            return replaceTrimmed(raw, trimmed, (mRemProj[1] === 'Cloud' ? '云端' : '远程') + '项目 (' + mRemProj[2].trim() + ')');
+          }
           const mReplCred = trimmed.match(RE_REPLACE_CRED_TITLE);
           if (mReplCred) {
             const kindZh = mReplCred[1].toLowerCase() === 'secret' ? '密钥' : '环境变量';
@@ -1353,8 +1377,9 @@
       const mLoc = atrim.match(RE_ARIA_LOCATION);
       if (mLoc) {
         const locName = mLoc[1].trim();
+        const locLow = locName.toLowerCase();
         const mappedLoc =
-          locName.toLowerCase() === 'this computer' ? '本机' : locName.toLowerCase() === 'remote' ? '远程' : lookupRawDict(locName) || locName;
+          locLow === 'this computer' ? '本机' : locLow === 'cloud' ? '云端' : locLow === 'remote' ? '远程' : lookupRawDict(locName) || locName;
         return '智能体运行位置，当前：' + mappedLoc;
       }
       const mVer = atrim.match(RE_ARIA_VERSION);
