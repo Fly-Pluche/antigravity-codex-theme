@@ -113,8 +113,8 @@
       "bytes": 73863
     },
     "runtime/65-activity-view.js": {
-      "sha256": "4bfe1b67cc4f88f159dec4de0122865244db9770a79b5d9c4203eca75fea3617",
-      "bytes": 116535
+      "sha256": "e7a31422aba8137e8229e04dc459eeac4c60a7aa82472858b4f14c0ce2341dd9",
+      "bytes": 120749
     },
     "runtime/68-usage-analytics.js": {
       "sha256": "ca9a90fc2dec3452fb1500826441dbb8d78ff666cf49a293c305aea5cdfa0bff",

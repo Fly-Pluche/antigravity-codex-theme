@@ -2896,3 +2896,319 @@ test('Renaming a conversation in Activity View stays in Activity View via inline
 
   for (const fn of sandbox.__ag_cleanup_fns) fn();
 });
+
+test('PR #34 review fixes: capture keydown ignores rename input, IME Escape/Enter guarded, interrupted rename & close reset activeInlineRename, single-card section not draggable', () => {
+  const runtimeDir = path.join(ROOT_DIR, 'core', 'runtime');
+  const code = ['00-head.js', '65-activity-view.js', '90-tail.js']
+    .map((f) => fs.readFileSync(path.join(runtimeDir, f), 'utf8'))
+    .join('\n');
+
+  const elementsById = new Map();
+  const docAttrs = new Map();
+  const winListeners = new Map();
+  const observers = [];
+  const navigated = [];
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      get id() { return attrs.get('id') || ''; },
+      set id(v) {
+        const prev = attrs.get('id');
+        if (prev && elementsById.get(prev) === el) elementsById.delete(prev);
+        attrs.set('id', String(v));
+        if (v) elementsById.set(String(v), el);
+      },
+      type: '',
+      value: '',
+      className: '',
+      hidden: false,
+      scrollTop: 0,
+      innerHTML: '',
+      textContent: '',
+      style: {},
+      parentElement: null,
+      parentNode: null,
+      children,
+      focus() {},
+      select() {},
+      setAttribute(k, v) { if (k === 'id') this.id = v; else attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentElement = el; c.parentNode = el; children.push(c); return c; },
+      insertBefore(c, ref) {
+        c.parentElement = el;
+        c.parentNode = el;
+        const i = children.indexOf(ref);
+        if (i === -1) children.push(c);
+        else children.splice(i, 0, c);
+        return c;
+      },
+      remove() {
+        if (this.parentElement) {
+          const i = this.parentElement.children.indexOf(this);
+          if (i !== -1) this.parentElement.children.splice(i, 1);
+          this.parentElement = null;
+          this.parentNode = null;
+        }
+        if (this.id && elementsById.get(this.id) === this) elementsById.delete(this.id);
+      },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      removeEventListener(t, fn) {
+        const list = listeners.get(t);
+        if (!list) return;
+        const i = list.indexOf(fn);
+        if (i !== -1) list.splice(i, 1);
+      },
+      dispatch(t, ev = {}) {
+        const list = listeners.get(t) || [];
+        const full = Object.assign({ preventDefault() {}, stopPropagation() {}, target: el }, ev);
+        for (const fn of list) fn(full);
+        return full;
+      },
+      closest(sel) {
+        if (this.tagName === 'INPUT' && sel.includes('input')) return this;
+        if (this.parentElement && typeof this.parentElement.closest === 'function') return this.parentElement.closest(sel);
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    if (id) el.id = id;
+    return el;
+  }
+
+  const headEl = makeEl('head');
+  const bodyEl = makeEl('body');
+  const headerRow = makeEl('div');
+  const searchBtn = makeEl('button');
+  searchBtn.setAttribute('data-testid', 'sidebar-search-button');
+  headerRow.appendChild(searchBtn);
+  const listParent = makeEl('div');
+  const listEl = makeEl('div');
+  listEl.setAttribute('data-testid', 'conversation-list-sidebar');
+  listParent.appendChild(listEl);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cidA = 'aaaaaaaa-1111-1111-1111-111111111111';
+  const cidB = 'bbbbbbbb-2222-2222-2222-222222222222';
+  let nativeInpA = null;
+  const nativeEventsA = [];
+  const nativeRowA = makeEl('div');
+  nativeRowA.setAttribute('data-testid', 'conversation-row-sidebar');
+  nativeRowA.setAttribute('data-cascade-id', cidA);
+  nativeRowA.dispatchEvent = () => true;
+  nativeRowA.querySelector = (sel) => (sel === 'input' ? nativeInpA : null);
+
+  const nativeRowB = makeEl('div');
+  nativeRowB.setAttribute('data-testid', 'conversation-row-sidebar');
+  nativeRowB.setAttribute('data-cascade-id', cidB);
+  nativeRowB.dispatchEvent = () => true;
+  nativeRowB.querySelector = () => null;
+
+  const storeSubs = [];
+  const storeState = {
+    sideBar: { isOpen: true },
+    conversation: { convoState: { cascadeId: '' }, localLastViewedTimes: { [cidA]: nowSec, [cidB]: nowSec } },
+    sidebarProjects: { projects: [] },
+    trajectorySummaries: {
+      indexes: { topLevel: { [cidA]: true, [cidB]: true }, active: {}, pinned: { [cidA]: true }, archived: {}, serverUnread: {}, hasWaitingSteps: {} },
+      summaries: {
+        [cidA]: { summary: 'Solo Pinned A', status: 1, lastModifiedTime: { seconds: String(nowSec - 10), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } },
+        [cidB]: { summary: 'Solo Today B', status: 1, lastModifiedTime: { seconds: String(nowSec - 20), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } }
+      }
+    }
+  };
+  const fakeRouter = { routesByPath: { '/c/$cascadeId': true }, navigate(opts) { navigated.push(opts); } };
+  listEl.__reactFiber$test = {
+    memoizedProps: {
+      value: {
+        store: { getState: () => storeState, subscribe: (fn) => { storeSubs.push(fn); return () => {}; } },
+        navigate: fakeRouter.navigate,
+        routesByPath: fakeRouter.routesByPath
+      }
+    },
+    return: null
+  };
+
+  class FakeEvent {
+    constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+  }
+
+  const sandbox = {
+    Event: FakeEvent,
+    MouseEvent: FakeEvent,
+    KeyboardEvent: FakeEvent,
+    FocusEvent: FakeEvent,
+    location: { pathname: '/', href: 'https://127.0.0.1/', search: '' },
+    navigator: { platform: 'MacIntel', onLine: true },
+    history: { pushState() {}, replaceState() {} },
+    document: {
+      head: headEl,
+      body: bodyEl,
+      hidden: false,
+      documentElement: {
+        style: { removeProperty() {} },
+        setAttribute: (k, v) => docAttrs.set(k, String(v)),
+        getAttribute: (k) => docAttrs.get(k) ?? null,
+        removeAttribute: (k) => docAttrs.delete(k)
+      },
+      getElementById: (id) => elementsById.get(id) || null,
+      createElement: (t) => makeEl(t),
+      getElementsByTagName: (t) => (t === 'head' ? [headEl] : []),
+      querySelector(sel) {
+        if (sel === '[data-testid="sidebar-search-button"]') return searchBtn;
+        if (sel === '[data-testid="conversation-list-sidebar"]') return listEl;
+        if (sel === `[data-testid="conversation-row-sidebar"][data-cascade-id="${cidA}"]`) return nativeRowA;
+        if (sel === `[data-testid="conversation-row-sidebar"][data-cascade-id="${cidB}"]`) return nativeRowB;
+        return null;
+      },
+      querySelectorAll: (sel) => (sel === '[data-testid="conversation-row-sidebar"]' ? [nativeRowA, nativeRowB] : []),
+      createTreeWalker: () => ({ nextNode: () => false }),
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; this.target = null; observers.push(this); }
+      observe(t) { this.target = t; }
+      disconnect() { this.target = null; }
+    },
+    Intl,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = winListeners.get(type);
+      if (list) {
+        const i = list.indexOf(fn);
+        if (i !== -1) list.splice(i, 1);
+      }
+    },
+    __AG_BOOT_PAYLOAD__: {
+      version: '1.5.2-pr34-review',
+      platform: 'darwin',
+      enabled: true,
+      preset: 'codex-dark',
+      cssText: '',
+      customCss: '',
+      themeVars: {},
+      i18nDict: {},
+      modules: { theme: false, i18n: false, metrics: false, quota: false, quotaSidebar: false, activityView: true },
+      activityView: { showPriority: true, showPinned: true, showScheduled: false, unreadOnly: false },
+      selectors: {},
+      userConfig: { modules: { activityView: true } },
+      customJs: ''
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.top = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(`const __AG_BOOT_PAYLOAD__ = globalThis.__AG_BOOT_PAYLOAD__;\n${code}`, sandbox);
+
+  sandbox.__ag_set_activity_view_open(true);
+  const panel = elementsById.get('ag-activity-view');
+
+  // 1. Single-card sections (1 pinned card, 1 today card) MUST NOT render draggable="true"
+  assert.ok(!panel.innerHTML.includes('draggable="true"'), 'Single-card sections must not be draggable');
+
+  // Mount live card A for inline rename tests
+  const cardTopA = makeEl('div');
+  const titleElA = makeEl('span');
+  titleElA.textContent = 'Solo Pinned A';
+  cardTopA.appendChild(titleElA);
+  const liveCardA = makeEl('div');
+  liveCardA.setAttribute('data-cascade-id', cidA);
+  liveCardA.setAttribute('data-section-key', 'pinned');
+  liveCardA.appendChild(cardTopA);
+  liveCardA.closest = (sel) => (sel === '.ag-av-card[data-cascade-id]' ? liveCardA : null);
+  liveCardA.querySelector = (sel) => (sel === '.ag-av-title' ? titleElA : null);
+
+  const liveCardB = makeEl('div');
+  liveCardB.setAttribute('data-cascade-id', cidB);
+  liveCardB.closest = (sel) => (sel === '.ag-av-card[data-cascade-id]' ? liveCardB : null);
+  panel.querySelectorAll = (sel) => (sel === '.ag-av-card[data-cascade-id]' ? [liveCardA, liveCardB] : []);
+
+  // Dragstart on single-card section must be blocked
+  let dragPrevented = false;
+  panel.dispatch('dragstart', {
+    target: liveCardA,
+    preventDefault() { dragPrevented = true; },
+    dataTransfer: { effectAllowed: '', setData() {} }
+  });
+  assert.equal(dragPrevented, true, 'Single-card section dragstart must be prevented');
+  assert.equal(panel.getAttribute('data-dragging'), null);
+
+  // Enter inline rename on Card A
+  panel.dispatch('contextmenu', { clientX: 100, clientY: 120, target: liveCardA });
+  nativeInpA = {
+    value: 'Solo Pinned A',
+    dispatchEvent(ev) { nativeEventsA.push({ type: ev.type, key: ev.key, value: this.value }); return true; }
+  };
+  observers.find((o) => o.target === nativeRowA).cb();
+  const proxyInput = cardTopA.children.find((c) => c.tagName === 'INPUT');
+  assert.ok(proxyInput, 'Proxy input should mount inside Card A');
+
+  // 2. Capture-phase window keydown (Space & Enter) on proxyInput MUST NOT preventDefault or navigate!
+  const keyFns = winListeners.get('keydown') || [];
+  let spacePrevented = false;
+  let enterPrevented = false;
+  for (const fn of keyFns) {
+    fn({ key: ' ', code: 'Space', target: proxyInput, preventDefault() { spacePrevented = true; }, stopPropagation() {} });
+    fn({ key: 'Enter', code: 'Enter', target: proxyInput, preventDefault() { enterPrevented = true; }, stopPropagation() {} });
+  }
+  assert.equal(spacePrevented, false, 'Capture keydown must not intercept Space inside rename input');
+  assert.equal(enterPrevented, false, 'Capture keydown must not intercept Enter inside rename input');
+  assert.equal(navigated.length, 0, 'Capture keydown must not navigate while renaming');
+
+  // 3. Chinese IME composition (isComposing / keyCode 229) on Escape & Enter MUST NOT exit rename!
+  proxyInput.dispatch('keydown', { key: 'Escape', code: 'Escape', isComposing: true });
+  proxyInput.dispatch('keydown', { key: 'Escape', code: 'Escape', keyCode: 229 });
+  proxyInput.dispatch('keydown', { key: 'Enter', code: 'Enter', keyCode: 229 });
+  assert.equal(liveCardA.getAttribute('data-renaming'), 'true', 'IME Escape/Enter must not exit inline rename');
+
+  // 4. Interrupting Card A rename by right-clicking Card B MUST reset activeInlineRename so renderNow() is NOT locked!
+  panel.dispatch('contextmenu', { clientX: 100, clientY: 220, target: liveCardB });
+  assert.equal(liveCardA.getAttribute('data-renaming'), null, 'Interrupted rename must clean up Card A');
+  assert.ok(nativeEventsA.some((e) => e.type === 'keydown' && e.key === 'Escape'), 'Interrupted rename must cancel hidden native input');
+  storeState.trajectorySummaries = {
+    ...storeState.trajectorySummaries,
+    summaries: {
+      ...storeState.trajectorySummaries.summaries,
+      [cidB]: { ...storeState.trajectorySummaries.summaries[cidB], summary: 'Updated After Interrupt' }
+    }
+  };
+  for (const sub of storeSubs) sub();
+  assert.ok(panel.innerHTML.includes('Updated After Interrupt'), 'renderNow() must NOT be locked after interrupted rename');
+
+  // 5. Closing Activity View via setActivityOpen(false) while renaming MUST clean up rename state cleanly
+  panel.dispatch('contextmenu', { clientX: 100, clientY: 120, target: liveCardA });
+  observers.findLast((o) => o.target === nativeRowA).cb();
+  assert.equal(liveCardA.getAttribute('data-renaming'), 'true');
+  sandbox.__ag_set_activity_view_open(false);
+  assert.equal(liveCardA.getAttribute('data-renaming'), null, 'Closing Activity View must clean up inline rename');
+  sandbox.__ag_set_activity_view_open(true);
+  storeState.trajectorySummaries = {
+    ...storeState.trajectorySummaries,
+    summaries: {
+      ...storeState.trajectorySummaries.summaries,
+      [cidB]: { ...storeState.trajectorySummaries.summaries[cidB], summary: 'Updated After Reopen' }
+    }
+  };
+  for (const sub of storeSubs) sub();
+  assert.ok(panel.innerHTML.includes('Updated After Reopen'), 'renderNow() must work normally after closing during rename');
+
+  for (const fn of sandbox.__ag_cleanup_fns) fn();
+});

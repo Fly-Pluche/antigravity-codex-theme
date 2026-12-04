@@ -1221,15 +1221,32 @@
         let inRenameMode = false;
         let restoreActivityAfterRename = false;
         let idleExpireTimer = null;
+        let verifyNativeTimer = null;
         let inlineCleanup = null;
+        let cancelInlineNative = null;
         let nativeInpCleanup = null;
         let parentMo = null;
 
-        const stop = () => {
+        const stop = (fromFinish = false) => {
+          const wasInterrupted = !fromFinish && inRenameMode;
+          const hadPending = pendingRenderAfterRename;
+          inRenameMode = false;
+          activeInlineRename = false;
+          pendingRenderAfterRename = false;
           if (idleExpireTimer) {
             clearTimeout(idleExpireTimer);
             idleExpireTimer = null;
           }
+          if (verifyNativeTimer) {
+            clearTimeout(verifyNativeTimer);
+            verifyNativeTimer = null;
+          }
+          if (wasInterrupted && typeof cancelInlineNative === 'function') {
+            try {
+              cancelInlineNative();
+            } catch {}
+          }
+          cancelInlineNative = null;
           if (inlineCleanup) {
             try {
               inlineCleanup();
@@ -1252,17 +1269,18 @@
             parentMo = null;
           }
           if (renameWatchCleanup === stop) renameWatchCleanup = null;
+          if (wasInterrupted && hadPending && !disposed && isOpen) {
+            lastRenderSig = '';
+            scheduleRender();
+          }
         };
 
         const finishRename = () => {
           if (!inRenameMode) return;
-          inRenameMode = false;
           const shouldRestore = restoreActivityAfterRename;
           restoreActivityAfterRename = false;
           const hadPending = pendingRenderAfterRename;
-          activeInlineRename = false;
-          pendingRenderAfterRename = false;
-          stop();
+          stop(true);
           if (shouldRestore && !disposed && !isOpen) {
             setActivityOpen(true, { preserveSessionState: true });
           } else if (!disposed && isOpen) {
@@ -1313,6 +1331,73 @@
             } catch {}
           };
 
+          const dispatchNativeBlur = () => {
+            try {
+              if (typeof inp.dispatchEvent === 'function') {
+                const FocusCtor = typeof FocusEvent === 'function' ? FocusEvent : Event;
+                inp.dispatchEvent(new FocusCtor('focusout', { bubbles: true }));
+                inp.dispatchEvent(new FocusCtor('blur', { bubbles: false }));
+              }
+            } catch {}
+          };
+
+          const dispatchNativeEscape = () => {
+            try {
+              const KbdCtor = typeof KeyboardEvent === 'function' ? KeyboardEvent : Event;
+              if (typeof inp.dispatchEvent === 'function') {
+                inp.dispatchEvent(new KbdCtor('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+              }
+            } catch {}
+          };
+
+          const scheduleNativeUnmountCheck = () => {
+            if (typeof setTimeout !== 'function') return;
+            if (verifyNativeTimer) clearTimeout(verifyNativeTimer);
+            verifyNativeTimer = setTimeout(() => {
+              verifyNativeTimer = null;
+              if (disposed) return;
+              try {
+                const stillInp =
+                  nativeRow.isConnected !== false && nativeRow.querySelector ? nativeRow.querySelector('input') : null;
+                if (stillInp === inp) {
+                  dispatchNativeBlur();
+                }
+              } catch {}
+            }, 60);
+          };
+
+          const commitToNative = (mode) => {
+            const nextVal = proxyInput.value;
+            const needsSync = inp.value !== nextVal;
+            if (needsSync) syncToNative(nextVal);
+            const fireCommit = () => {
+              if (disposed) return;
+              if (mode === 'enter') {
+                try {
+                  const KbdCtor = typeof KeyboardEvent === 'function' ? KeyboardEvent : Event;
+                  if (typeof inp.dispatchEvent === 'function') {
+                    inp.dispatchEvent(new KbdCtor('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+                  }
+                } catch {}
+              } else {
+                dispatchNativeBlur();
+              }
+              scheduleNativeUnmountCheck();
+            };
+            if (needsSync && typeof setTimeout === 'function') {
+              setTimeout(fireCommit, 0);
+            } else {
+              fireCommit();
+            }
+          };
+
+          cancelInlineNative = () => {
+            if (settled) return;
+            settled = true;
+            dispatchNativeEscape();
+            scheduleNativeUnmountCheck();
+          };
+
           const stopBubble = (ev) => {
             if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
           };
@@ -1322,40 +1407,24 @@
           const onKeyDown = (ev) => {
             stopBubble(ev);
             if (!ev || settled) return;
-            if (ev.key === 'Enter' && !ev.isComposing) {
+            const isComposing = Boolean(ev.isComposing || ev.keyCode === 229);
+            if (ev.key === 'Enter' && !isComposing) {
               if (typeof ev.preventDefault === 'function') ev.preventDefault();
               settled = true;
-              syncToNative(proxyInput.value);
-              try {
-                const KbdCtor = typeof KeyboardEvent === 'function' ? KeyboardEvent : Event;
-                if (typeof inp.dispatchEvent === 'function') {
-                  inp.dispatchEvent(new KbdCtor('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
-                }
-              } catch {}
+              commitToNative('enter');
               finishRename();
-            } else if (ev.key === 'Escape') {
+            } else if (ev.key === 'Escape' && !isComposing) {
               if (typeof ev.preventDefault === 'function') ev.preventDefault();
               settled = true;
-              try {
-                const KbdCtor = typeof KeyboardEvent === 'function' ? KeyboardEvent : Event;
-                if (typeof inp.dispatchEvent === 'function') {
-                  inp.dispatchEvent(new KbdCtor('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-                }
-              } catch {}
+              dispatchNativeEscape();
+              scheduleNativeUnmountCheck();
               finishRename();
             }
           };
           const onBlur = () => {
             if (settled) return;
             settled = true;
-            syncToNative(proxyInput.value);
-            try {
-              if (typeof inp.dispatchEvent === 'function') {
-                const FocusCtor = typeof FocusEvent === 'function' ? FocusEvent : Event;
-                inp.dispatchEvent(new FocusCtor('focusout', { bubbles: true }));
-                inp.dispatchEvent(new FocusCtor('blur', { bubbles: false }));
-              }
-            } catch {}
+            commitToNative('blur');
             finishRename();
           };
 
@@ -1382,6 +1451,7 @@
             if (typeof activityCard.removeAttribute === 'function') {
               activityCard.removeAttribute('data-renaming');
               if (prevDraggable !== null) activityCard.setAttribute('draggable', prevDraggable);
+              else activityCard.removeAttribute('draggable');
             }
           };
 
@@ -1959,9 +2029,29 @@
           }
           // If Antigravity's sidebar is currently collapsed, expand it so Activity View is visible
           expandSidebarIfCollapsed();
-        } else if (!preserveSessionState) {
-          heldPriorityIds = new Set();
-          clearedReadIds = new Set();
+        } else {
+          dragState = null;
+          pendingRenderAfterDrag = false;
+          const panel = document.getElementById('ag-activity-view');
+          if (panel) {
+            try {
+              panel.removeAttribute('data-dragging');
+              const marked = panel.querySelectorAll
+                ? panel.querySelectorAll('.ag-av-card[data-dragging], .ag-av-card[data-drop-pos]')
+                : [];
+              for (let i = 0; i < marked.length; i++) {
+                marked[i].removeAttribute('data-dragging');
+                marked[i].removeAttribute('data-drop-pos');
+              }
+            } catch {}
+          }
+          if (!preserveSessionState) {
+            clearRenameWatch();
+            activeInlineRename = false;
+            pendingRenderAfterRename = false;
+            heldPriorityIds = new Set();
+            clearedReadIds = new Set();
+          }
         }
 
         if (document.documentElement) {
@@ -2147,15 +2237,23 @@
             }
           };
           panel.addEventListener('dragstart', (ev) => {
-            if (ev.target && ev.target.closest && ev.target.closest('.ag-av-card-action-btn, button')) {
+            if (ev.target && ev.target.closest && ev.target.closest('.ag-av-card-action-btn, button, input, textarea')) {
               if (typeof ev.preventDefault === 'function') ev.preventDefault();
               return;
             }
             const card = ev.target && ev.target.closest ? ev.target.closest('.ag-av-card[data-cascade-id]') : null;
-            if (!card) return;
+            if (!card || card.getAttribute('data-renaming') === 'true') return;
             const cid = card.getAttribute('data-cascade-id');
             const sectionKey = card.getAttribute('data-section-key');
-            if (!cid || !sectionKey) return;
+            const fullIds =
+              (lastGroupedState &&
+                lastGroupedState.fullSectionIdsByKey &&
+                lastGroupedState.fullSectionIdsByKey[sectionKey]) ||
+              [];
+            if (!cid || !sectionKey || fullIds.length <= 1) {
+              if (typeof ev.preventDefault === 'function') ev.preventDefault();
+              return;
+            }
             hideTooltip();
             closeOptionsMenu();
             dragState = { cid, sectionKey, targetCid: '', position: '' };
@@ -2562,7 +2660,7 @@
           );
         };
 
-        const renderCardHtml = (it, sectionKey) => {
+        const renderCardHtml = (it, sectionKey, canDrag) => {
           const isCardUnread = it.attentionState === 'unread';
           const unreadTip = isCardUnread ? s.markAsRead : s.markAsUnread;
           const secondaryHtml = it.previewText
@@ -2574,7 +2672,9 @@
               '</span></div>';
 
           return (
-            '<div class="ag-av-card" role="listitem" tabindex="0" draggable="true" data-section-key="' +
+            '<div class="ag-av-card" role="listitem" tabindex="0"' +
+            (canDrag ? ' draggable="true"' : '') +
+            ' data-section-key="' +
             escHtml(sectionKey) +
             '" data-cascade-id="' +
             escHtml(it.id) +
@@ -2648,8 +2748,9 @@
             if (sec.kind === 'priority' && sec.items.length === 0) {
               bodyHtml = '<div class="ag-av-empty">' + escHtml(s.emptyPriority) + '</div>';
             } else {
+              const canDrag = sec.items.length > 1;
               for (let j = 0; j < sec.items.length; j++) {
-                bodyHtml += renderCardHtml(sec.items[j], sec.key);
+                bodyHtml += renderCardHtml(sec.items[j], sec.key, canDrag);
               }
             }
             sectionsHtml +=
@@ -2710,8 +2811,21 @@
           return;
         }
         if (isOpen && (ev.key === 'Enter' || ev.key === ' ')) {
-          const card = ev.target && ev.target.closest ? ev.target.closest('.ag-av-card[data-cascade-id]') : null;
-          if (card && !(ev.target && ev.target.closest && ev.target.closest('button'))) {
+          const target = ev.target;
+          const tag = String((target && target.tagName) || '').toUpperCase();
+          if (
+            tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            tag === 'BUTTON' ||
+            (target &&
+              target.closest &&
+              target.closest('input, textarea, select, [contenteditable="true"], button'))
+          ) {
+            return;
+          }
+          const card = target && target.closest ? target.closest('.ag-av-card[data-cascade-id]') : null;
+          if (card && card.getAttribute('data-renaming') !== 'true') {
             ev.preventDefault();
             navigateToConversation(card.getAttribute('data-cascade-id'), Number(card.getAttribute('data-mod-sec') || 0));
           }
