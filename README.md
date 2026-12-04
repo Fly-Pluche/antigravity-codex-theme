@@ -2,7 +2,7 @@
 
 <h1>antigravity-codex-theme</h1>
 
-<p><strong>Google Antigravity 的 Codex 昼夜主题、中文界面、模型额度、本地用量分析、活动视图与实时会话统计插件</strong></p>
+<p><strong>Google Antigravity 的 Codex 昼夜主题、中文界面、模型额度、用量分析、活动视图与实时会话统计插件</strong></p>
 
 <p>
   <a href="#快速安装">快速安装</a> ·
@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/0d52e37f-f599-410b-8b21-d03185572e04
 | :--- | :--- | :--- |
 | **Codex 昼夜主题与自定义字体** | 纯白（`codex-pure-white`）/ 炭灰（`codex-dark`）自动随外观切换；本地扫描系统字体，支持全局或 UI / 对话 / 代码分区设置 | 默认开启 |
 | **模型额度（面板 + 侧栏）** | 展示 `5h` / `7d` 剩余额度与重置时间（周限额用完时保留暂停态 `5h`），面板底部和侧栏可分别开关，提供 **6 × 6** 样式组合；开启用量分析后单击侧栏可直接跳转 | 默认开启 |
-| **本地用量与分析** | 在设置页查看本地用量统计：按时间、模型、项目、推理强度和来源筛选，包含 Token 汇总、配额条、趋势与速度图、分时/日历热力图、分布占比和逐次请求明细 | **默认关闭**（按需开启） |
+| **用量与分析** | 在设置页查看本机或已配置 SSH 主机的用量，按时间、模型、项目、推理强度和来源筛选，包含 Token 汇总、趋势与速度图、分时/日历热力图、分布占比和逐次请求明细 | **默认关闭**（按需开启） |
 | **原生设置面板与热更新** | 嵌入 **设置 → Codex 主题**，按使用场景分组，关闭主开关时自动收起从属项，支持面板内打开用量分析和一键热更新 | 默认内置 |
 | **实时会话状态与用量统计** | 底部四态圆点、一/二级用量面板与每轮统计；支持宽/窄自适应换行、**分屏多对话独立统计**、旁路提问与可选 **SSH Remote** | 默认开启（SSH 可选） |
 | **中文界面与右键菜单汉化** | 内置 `2,100+` 词条，覆盖主界面、Swarm 看板和 **Electron 原生右键菜单**，原地替换文本并避免误翻项目、分组和分支名 | 默认开启 |
@@ -89,7 +89,7 @@ node install.mjs install --only i18n,metrics
 | `fixes` | 设置弹窗路由死锁修复与 `Cmd/Ctrl + -/=/0` 缩放快捷键 |
 | `suggest` | 输入框下一句预测（Ghost Text + `Tab` / `→` 补全，默认关闭） |
 | `activity` | 侧栏活动视图（Activity View，`⌥⌘U` / `Ctrl+Alt+U`，优先/按日分组、两行回复预览与状态筛选，默认关闭） |
-| `analytics` | 本地用量与分析（设置页本地用量统计：筛选汇总、趋势与速度图、分时/日历热力图、分布占比与逐次请求明细，默认关闭） |
+| `analytics` | 用量与分析（本机及配置的 SSH 主机，默认关闭。按需安装时同时选用 `metrics` 可启用 SSH） |
 
 **跳过 `assets/` 与 `tests/` 精简拉取（全平台通用）**：
 
@@ -141,9 +141,11 @@ node install.mjs install --only i18n,metrics
 
 ![模型额度显示：6 种当前模型池、其他池自由组合与统计面板底部额度栏](assets/quota-display.png)
 
-### 3. 本地用量与分析（可选，默认关闭）
+### 3. 用量与分析（可选，默认关闭）
 
-在 **设置 → Codex 主题 → 额度与用量分析** 开启（或安装时加上 `--only ...,analytics`），会在设置侧栏新增 **用量与分析** 页面。数据全部从本地读取，不需要开启底部状态栏，昼夜主题自动跟随：
+在 **设置 → Codex 主题 → 额度与用量分析** 开启（或安装时加上 `--only ...,analytics`），会在设置侧栏新增 **用量与分析** 页面，默认显示本机。
+
+启用 **SSH Remote 远端只读统计** 并添加主机后，可在页面顶部的 **主机** 下拉菜单切换。每次查看一台主机。远端通过已有 SSH 连接和 Python 3 只读提取统计元数据，回传用量、时间、模型、会话 ID 和项目 ID 等字段。远端请求明细按 ID 标识对话，异常保留错误码或通用提示。首次按批读取历史数据库，后续刷新优先使用内存中的索引并重读已变化的数据库。
 
 - **筛选与用量总览**：支持按时间范围（`今天 / 本周 / 本月 / 24H / 7D / 30D / 90D`）以及模型、项目、推理强度、来源（主对话/子代理）筛选；顶部汇总总 Token、输入/输出（含思考占比）、缓存用量与命中率（附均速和首字耗时），下方并排显示两组模型池的当前配额。
 - **趋势、热力图与分布占比**：趋势图可切换 `Token`（缓存 / 输入 / 输出堆叠）、`调用`、`命中率` 和 `速度（tok/s）`，选 `今天 / 24H` 时自动切到按小时展示；热力图提供 7×24 分时和 26 周日历两种视图（点日期可直接筛选当天）；下方的模型、项目、推理强度和 Token 构成环形图同样支持点击图例筛选。
@@ -250,7 +252,7 @@ node install.mjs install --only i18n,metrics
 | 状态机与用量统计面板 | [core/runtime/40-status-machine.js](core/runtime/40-status-machine.js)、[core/runtime/50-telemetry-ui.js](core/runtime/50-telemetry-ui.js)、[core/daemon/telemetry-renderer.mjs](core/daemon/telemetry-renderer.mjs)、[core/styles/30-telemetry.css](core/styles/30-telemetry.css) |
 | 模型额度显示（5h / 7d） | [core/runtime/55-quota-ui.js](core/runtime/55-quota-ui.js)、[core/styles/35-quota.css](core/styles/35-quota.css) |
 | 侧栏活动视图（Activity View） | [core/runtime/65-activity-view.js](core/runtime/65-activity-view.js)、[core/styles/38-activity-view.css](core/styles/38-activity-view.css)、[core/daemon/activity-previews.mjs](core/daemon/activity-previews.mjs) |
-| 本地用量分析 | [core/runtime/68-usage-analytics.js](core/runtime/68-usage-analytics.js)、[core/styles/42-usage-analytics.css](core/styles/42-usage-analytics.css)、[core/daemon/usage-analytics.mjs](core/daemon/usage-analytics.mjs) |
+| 用量分析 | [core/runtime/68-usage-analytics.js](core/runtime/68-usage-analytics.js)、[core/styles/42-usage-analytics.css](core/styles/42-usage-analytics.css)、[core/daemon/usage-analytics.mjs](core/daemon/usage-analytics.mjs) |
 | 输入预测与模型解析 | [core/daemon/prompt-suggest.mjs](core/daemon/prompt-suggest.mjs)、[core/runtime/70-prompt-suggestions.js](core/runtime/70-prompt-suggestions.js) |
 | 词典与按需分组 | [core/i18n.json](core/i18n.json)、[core/runtime/60-i18n-engine.js](core/runtime/60-i18n-engine.js)、[core/installer/features.mjs](core/installer/features.mjs) |
 
@@ -299,4 +301,4 @@ antigravity-codex-theme/
 
 `antigravity-codex-theme` brings Codex light & dark themes, custom local fonts (local font discovery for global or split UI / Chat / Code scopes), Chinese UI / Swarm Board / Electron native context menu localization (`2,100+` entries), and `5h`/`7d` model quota display (independent sidebar and panel toggles, 6×6 styles, paused `5h` display, and single-click jump to analytics) to Google Antigravity (`2.30.x` – `2.37.0+`) without modifying the application bundle.
 
-It also includes an embedded **Settings → Codex Theme** panel with live self-updates, multi-pane live session telemetry (adaptive wrapping, split-screen tracking, and optional read-only SSH Remote), plus optional **Usage & Analytics** (local usage summary, trend & `tok/s` speed charts, 7×24 / 26w heatmaps, breakdown charts, and paginated per-request logs), **Sidebar Activity View** (`Opt+Cmd+U` / `Ctrl+Alt+U`), and **Prompt Suggestions**. Built as 42 modules with 186 `node:test` unit tests (Node.js `>= 22.13.0`, macOS / Windows / Linux, MIT License).
+It also includes an embedded **Settings → Codex Theme** panel with live self-updates, multi-pane live session telemetry (adaptive wrapping, split-screen tracking, and optional read-only SSH Remote), plus optional **Usage & Analytics** (usage for the local machine or a configured SSH host, trend & `tok/s` speed charts, 7×24 / 26w heatmaps, breakdown charts, and paginated per-request logs), **Sidebar Activity View** (`Opt+Cmd+U` / `Ctrl+Alt+U`), and **Prompt Suggestions**. Built as 42 modules (Node.js `>= 22.13.0`, macOS / Windows / Linux, MIT License).

@@ -1018,7 +1018,10 @@ export function createCdpManager({
               }
               void (async () => {
                 try {
-                  const out = await usageAnalyticsReader.getUsageAnalytics(endpoint.conversationsDir, req);
+                  const out = req.host
+                    ? await usageAnalyticsReader.getRemoteUsageAnalytics(req.host, request =>
+                      sshRemoteCtrl.requestUsage?.(req.host, request, bundleCtrl.getState().activeConfig), req)
+                    : await usageAnalyticsReader.getUsageAnalytics(endpoint.conversationsDir, req);
                   await replyUsageAnalytics(out);
                 } catch (err) {
                   await replyUsageAnalytics({ ok: false, error: err?.message || 'Usage scan failed' });
