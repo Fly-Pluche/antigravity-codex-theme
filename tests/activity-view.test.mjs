@@ -57,7 +57,7 @@ function loadActivityPureHelpers() {
   };
   vm.createContext(sandbox);
   vm.runInContext(
-    `${src}\nthis.__exports = { AG_ACTIVITY_ATTENTION_RANK, normalizeActivityPrefs, isDefaultActivityPrefs, parseActivityTimestampMs, isToggleActivityShortcut, extractActivityWorkspaceLabel, classifyConversationAttention, sortActivityPriorityItems, groupActivitySections, formatActivityDayLabel };`,
+    `${src}\nthis.__exports = { AG_ACTIVITY_ATTENTION_RANK, normalizeActivityPrefs, isDefaultActivityPrefs, parseActivityTimestampMs, isToggleActivityShortcut, extractActivityWorkspaceLabel, classifyConversationAttention, sortActivityPriorityItems, getActivitySectionKey, applyActivitySectionOrder, reorderActivitySectionIds, groupActivitySections, formatActivityDayLabel };`,
     sandbox
   );
   return sandbox.__exports;
@@ -2378,4 +2378,266 @@ test('cdp-bridge __agRequestActivityPreviews guard replies immediately when read
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Intra-section drag-and-drop reordering: pure helpers, same-section reorder, cross-section guard, persistence, and reset', () => {
+  const h = loadActivityPureHelpers();
+
+  // 1. Pure helpers
+  assert.equal(h.getActivitySectionKey({ kind: 'priority' }), 'priority');
+  assert.equal(h.getActivitySectionKey({ kind: 'pinned' }), 'pinned');
+  assert.equal(h.getActivitySectionKey({ kind: 'recent', relativeDay: 'earlier', dayStart: null }), 'recent:earlier');
+  const dayKey = h.getActivitySectionKey({ kind: 'recent', relativeDay: 'today', dayStart: new Date(2026, 11, 4, 0, 0, 0).getTime() });
+  assert.equal(dayKey, 'recent:day:2026-12-04');
+
+  // Reorder before / after & no-op
+  assert.deepEqual(Array.from(h.reorderActivitySectionIds(['a', 'b', 'c'], 'c', 'a', 'before')), ['c', 'a', 'b']);
+  assert.deepEqual(Array.from(h.reorderActivitySectionIds(['a', 'b', 'c'], 'a', 'c', 'after')), ['b', 'c', 'a']);
+  assert.equal(h.reorderActivitySectionIds(['a', 'b', 'c'], 'a', 'b', 'before'), null);
+  assert.equal(h.reorderActivitySectionIds(['a', 'b', 'c'], 'a', 'a', 'before'), null);
+
+  // New items not yet in saved order stay at top in natural order, saved items preserve relative custom order
+  const applied = h.applyActivitySectionOrder(
+    [{ id: 'new1' }, { id: 'a' }, { id: 'b' }, { id: 'c' }],
+    ['c', 'a', 'b']
+  );
+  assert.deepEqual(Array.from(applied).map((x) => x.id), ['new1', 'c', 'a', 'b']);
+
+  // 2. Runtime VM drag-and-drop test
+  const runtimeDir = path.join(ROOT_DIR, 'core', 'runtime');
+  const code = ['00-head.js', '65-activity-view.js', '90-tail.js']
+    .map((f) => fs.readFileSync(path.join(runtimeDir, f), 'utf8'))
+    .join('\n');
+
+  const elementsById = new Map();
+  const docAttrs = new Map();
+  const storageMap = new Map();
+
+  function makeEl(tag, id = '') {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      get id() { return attrs.get('id') || ''; },
+      set id(v) {
+        const prev = attrs.get('id');
+        if (prev && elementsById.get(prev) === el) elementsById.delete(prev);
+        attrs.set('id', String(v));
+        if (v) elementsById.set(String(v), el);
+      },
+      hidden: false,
+      scrollTop: 0,
+      innerHTML: '',
+      textContent: '',
+      style: {},
+      parentElement: null,
+      parentNode: null,
+      children,
+      setAttribute(k, v) { if (k === 'id') this.id = v; else attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentElement = el; c.parentNode = el; children.push(c); return c; },
+      insertBefore(c) { c.parentElement = el; c.parentNode = el; children.push(c); return c; },
+      remove() { if (this.id && elementsById.get(this.id) === this) elementsById.delete(this.id); },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      dispatch(t, ev = {}) {
+        const list = listeners.get(t) || [];
+        const full = Object.assign({ preventDefault() {}, stopPropagation() {}, target: el }, ev);
+        for (const fn of list) fn(full);
+        return full;
+      },
+      getBoundingClientRect: () => ({ left: 0, top: 100, right: 260, bottom: 160, width: 260, height: 60 }),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    if (id) el.id = id;
+    return el;
+  }
+
+  const headEl = makeEl('head');
+  const bodyEl = makeEl('body');
+  const headerRow = makeEl('div');
+  const searchBtn = makeEl('button');
+  searchBtn.setAttribute('data-testid', 'sidebar-search-button');
+  headerRow.appendChild(searchBtn);
+  const listParent = makeEl('div');
+  const listEl = makeEl('div');
+  listEl.setAttribute('data-testid', 'conversation-list-sidebar');
+  listParent.appendChild(listEl);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const pinA = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1';
+  const pinB = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2';
+  const pinC = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3';
+  const todayX = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1';
+
+  const storeState = {
+    sideBar: { isOpen: true },
+    conversation: { convoState: { cascadeId: '' }, localLastViewedTimes: { [pinA]: nowSec, [pinB]: nowSec, [pinC]: nowSec, [todayX]: nowSec } },
+    sidebarProjects: { projects: [] },
+    trajectorySummaries: {
+      indexes: {
+        topLevel: { [pinA]: true, [pinB]: true, [pinC]: true, [todayX]: true },
+        active: {},
+        pinned: { [pinA]: true, [pinB]: true, [pinC]: true },
+        archived: {},
+        serverUnread: {},
+        hasWaitingSteps: {}
+      },
+      summaries: {
+        [pinA]: { summary: 'Pinned A', status: 1, lastModifiedTime: { seconds: String(nowSec - 10), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } },
+        [pinB]: { summary: 'Pinned B', status: 1, lastModifiedTime: { seconds: String(nowSec - 20), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } },
+        [pinC]: { summary: 'Pinned C', status: 1, lastModifiedTime: { seconds: String(nowSec - 30), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } },
+        [todayX]: { summary: 'Today X', status: 1, lastModifiedTime: { seconds: String(nowSec - 40), nanos: 0 }, annotations: { lastUserViewTime: { seconds: String(nowSec), nanos: 0 } }, trajectoryMetadata: { projectId: 'outside-of-project' } }
+      }
+    }
+  };
+  listEl.__reactFiber$test = {
+    memoizedProps: { value: { store: { getState: () => storeState, subscribe: () => () => {} } } },
+    return: null
+  };
+
+  const sandbox = {
+    location: { pathname: '/', href: 'https://127.0.0.1/', search: '' },
+    navigator: { platform: 'MacIntel', onLine: true },
+    history: { pushState() {}, replaceState() {} },
+    document: {
+      head: headEl,
+      body: bodyEl,
+      hidden: false,
+      documentElement: {
+        style: { removeProperty() {} },
+        setAttribute: (k, v) => docAttrs.set(k, String(v)),
+        getAttribute: (k) => docAttrs.get(k) ?? null,
+        removeAttribute: (k) => docAttrs.delete(k)
+      },
+      getElementById: (id) => elementsById.get(id) || null,
+      createElement: (t) => makeEl(t),
+      getElementsByTagName: (t) => (t === 'head' ? [headEl] : []),
+      querySelector: (s) =>
+        s === '[data-testid="sidebar-search-button"]'
+          ? searchBtn
+          : s === '[data-testid="conversation-list-sidebar"]'
+          ? listEl
+          : null,
+      querySelectorAll: () => [],
+      createTreeWalker: () => ({ nextNode: () => false }),
+      addEventListener() {},
+      removeEventListener() {}
+    },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v))
+    },
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    Intl,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+    __AG_BOOT_PAYLOAD__: {
+      version: '1.5.2-dnd',
+      platform: 'darwin',
+      enabled: true,
+      preset: 'codex-dark',
+      cssText: '',
+      customCss: '',
+      themeVars: {},
+      i18nDict: {},
+      modules: { theme: false, i18n: false, metrics: false, quota: false, quotaSidebar: false, activityView: true },
+      activityView: { showPriority: true, showPinned: true, showScheduled: false, unreadOnly: false },
+      selectors: {},
+      userConfig: { modules: { activityView: true } },
+      customJs: ''
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.top = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(`const __AG_BOOT_PAYLOAD__ = globalThis.__AG_BOOT_PAYLOAD__;\n${code}`, sandbox);
+
+  sandbox.__ag_set_activity_view_open(true);
+  const panel = elementsById.get('ag-activity-view');
+  assert.ok(panel.innerHTML.includes('draggable="true"'));
+  assert.ok(panel.innerHTML.indexOf('Pinned A') < panel.innerHTML.indexOf('Pinned B'));
+  assert.ok(panel.innerHTML.indexOf('Pinned B') < panel.innerHTML.indexOf('Pinned C'));
+
+  const mkCardStub = (cid, sectionKey, top = 100) => {
+    const attrs = new Map([['data-cascade-id', cid], ['data-section-key', sectionKey]]);
+    return {
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getBoundingClientRect: () => ({ left: 0, top, right: 260, bottom: top + 60, width: 260, height: 60 }),
+      closest(sel) {
+        if (sel === '.ag-av-card[data-cascade-id]' || sel === '.ag-av-card[data-drop-pos]') return this;
+        return null;
+      }
+    };
+  };
+
+  // Drag Pinned C before Pinned A (within 'pinned' section)
+  const cardC = mkCardStub(pinC, 'pinned', 220);
+  const cardA = mkCardStub(pinA, 'pinned', 100);
+  panel.dispatch('dragstart', { target: cardC, dataTransfer: { effectAllowed: '', setData() {} } });
+  assert.equal(panel.getAttribute('data-dragging'), 'true');
+  let dragOverAllowed = false;
+  panel.dispatch('dragover', {
+    target: cardA,
+    clientY: 110,
+    preventDefault() { dragOverAllowed = true; },
+    dataTransfer: { dropEffect: '' }
+  });
+  assert.equal(dragOverAllowed, true);
+  assert.equal(cardA.getAttribute('data-drop-pos'), 'before');
+  panel.dispatch('drop', { target: cardA, clientY: 110 });
+  panel.dispatch('dragend', { target: cardC });
+
+  assert.deepEqual(Array.from(sandbox.__ag_get_activity_view_state().sectionOrder.pinned), [pinC, pinA, pinB]);
+  assert.deepEqual(JSON.parse(storageMap.get('ag-activity-section-order-v1')).pinned, [pinC, pinA, pinB]);
+  assert.ok(panel.innerHTML.indexOf('Pinned C') < panel.innerHTML.indexOf('Pinned A'));
+  assert.ok(panel.innerHTML.indexOf('Pinned A') < panel.innerHTML.indexOf('Pinned B'));
+
+  // Cross-section drag (Pinned C -> Today X) must be rejected
+  const todayKey = h.getActivitySectionKey({ kind: 'recent', relativeDay: 'today', dayStart: Date.now() });
+  const cardToday = mkCardStub(todayX, todayKey, 300);
+  panel.dispatch('dragstart', { target: cardC, dataTransfer: { effectAllowed: '', setData() {} } });
+  let crossAllowed = false;
+  panel.dispatch('dragover', {
+    target: cardToday,
+    clientY: 310,
+    preventDefault() { crossAllowed = true; },
+    dataTransfer: { dropEffect: '' }
+  });
+  assert.equal(crossAllowed, false, 'Cross-section drop must not be allowed');
+  panel.dispatch('drop', { target: cardToday, clientY: 310 });
+  panel.dispatch('dragend', { target: cardC });
+  assert.deepEqual(Array.from(sandbox.__ag_get_activity_view_state().sectionOrder.pinned), [pinC, pinA, pinB]);
+
+  // Options menu surfaces Reset custom order and clears custom order cleanly
+  panel.dispatch('click', {
+    target: { closest: (sel) => (sel === '#ag-activity-options-btn' ? makeEl('button', 'ag-activity-options-btn') : null) }
+  });
+  const optMenu = elementsById.get('ag-activity-options-menu');
+  assert.ok(optMenu.innerHTML.includes('Reset custom order'));
+  optMenu.dispatch('click', {
+    target: {
+      closest: (sel) =>
+        sel === 'button[data-av-act]'
+          ? { disabled: false, getAttribute: (k) => (k === 'data-av-act' ? 'reset-order' : null) }
+          : null
+    }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(sandbox.__ag_get_activity_view_state().sectionOrder)), {});
+  assert.ok(panel.innerHTML.indexOf('Pinned A') < panel.innerHTML.indexOf('Pinned B'));
+  assert.ok(panel.innerHTML.indexOf('Pinned B') < panel.innerHTML.indexOf('Pinned C'));
+
+  for (const fn of sandbox.__ag_cleanup_fns) fn();
 });
