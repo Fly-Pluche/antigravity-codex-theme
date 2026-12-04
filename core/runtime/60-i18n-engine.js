@@ -172,6 +172,29 @@
     const RE_TOOLS = /^(\d+)\s+tools?$/i;
     const RE_TOOLS_SIGN_IN = /^(\d+)\s+tools?\s*·\s*sign in for more$/i;
     const RE_NO_CONNECTORS_MATCH = /^No connectors match\s+[“"](.+)[”"]$/i;
+    const RE_CONTEXT_WINDOW_FULL = /^Context window\s+(about\s+)?(\d+)%\s+full(,\s+compacted since the last response)?$/i;
+    const RE_PCT_CONTEXT_USED = /^(\d+)%\s+of the context window used$/i;
+    const RE_UPLOAD_ALL_LOCAL = /^Upload all local\s*\((\d+)\)$/i;
+    const RE_SHOW_N_MORE = /^Show\s+([\d,]+)\s+more(?:\s*\(([\d,]+)\s+remaining\))?$/i;
+    const RE_USE_BANKED_RESET_LEFT = /^Use banked reset\s*\((\d+)\s+left\)$/i;
+    const RE_BANKED_RESET_EXPIRES = /^·\s*Expires\s+(.+?)\s*\((\d+)d left\)$/i;
+    const RE_BANKED_N_AVAILABLE = /^(\d+)\s+(?:banked\s+resets?\s+)?available$/i;
+    const RE_BANKED_N_LEFT = /^(\d+)\s+left$/i;
+    const RE_RESTART_TO_APPLY = /^Changes take effect after restarting\s+(.+?)\.?$/i;
+    const RE_SAVED_API_KEY_ENDING = /^Saved Gemini API key ending in\s+(.+)$/i;
+    const RE_COULD_NOT_IMPORT_COOKIES = /^Could not import cookies for\s+(.+?)\.?$/i;
+    const RE_OAUTH_ENTER_FIELD = /^Enter your\s+(.+?)\s+to continue to OAuth sign-in\.?$/i;
+    const RE_TRUST_FOLDERS_IN = /^Trust folders in\s+(.+?)\?$/i;
+    const RE_TRUSTED_THROUGH = /^Trusted through\s+(.+)$/i;
+    const RE_UNTRUST_PATH = /^Untrust\s+(.+)$/i;
+    const RE_VERIFIED_BY = /^Verified by\s+(.+)$/i;
+    const RE_ALWAYS_ALLOW_APP = /^Always allow\s+(.+?)\s*\(still asks before deleting or sending\)$/i;
+    const RE_NEVER_ALLOW_APP = /^Never allow\s+(.+)$/i;
+    const RE_MANAGE_APP_SETTINGS = /^Manage\s+(.+?)\s+app settings\.?$/i;
+    const RE_RELAUNCH_FOR = /^Relaunch\s+(.+?)\s+for\s+(.+)$/i;
+    const RE_REPLACE_CRED_TITLE = /^Replace\s+(secret|environment variable):\s+(.+)$/i;
+    const RE_ADD_CRED_TITLE = /^Add\s+(network secret|environment variable):\s+(.+)$/i;
+    const RE_PLUGIN_PILL = /^Plugin:\s+(.+)$/;
     const RE_DEMOTED = /^(\d+)\s+demoted$/i;
     const RE_EXCLUDED = /^(\d+)\s+excluded$/i;
     const RE_TOOLS_EXCLUDED = /^(\d+)\s+tools?\s+excluded$/i;
@@ -577,7 +600,11 @@
           return trimmed === 'in this project' ? '当前项目' : '当前工作区';
         }
       }
-      if (trimmed === 'Manage' && baseVal === undefined && contextEl.closest('[data-testid="composer-connectors-manage"]')) {
+      if (
+        trimmed === 'Manage' &&
+        baseVal === undefined &&
+        contextEl.closest('[data-testid="composer-connectors-manage"], [data-testid="computer-stop-all-notice-manage"]')
+      ) {
         return '管理';
       }
       if ((trimmed === 'Agents' || trimmed === 'People') && baseVal === undefined && contextEl.closest('[data-testid="chat-mention-section-header"]')) {
@@ -589,6 +616,72 @@
         contextEl.closest('[data-testid="composer-connector-sign-in"]')
       ) {
         return trimmed === 'Finish signing in to' ? '请在浏览器中完成' : '的登录。';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="context-usage-panel"]')) {
+        if (trimmed === '% used') return '% 已用';
+        if (trimmed === 'of') return '/';
+        if (trimmed === 'Free') return '可用';
+      }
+      if (trimmed === 'available' && baseVal === undefined && contextEl.closest('[data-testid="banked-resets-count"]')) {
+        return ' 次可用';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="banked-reset-confirm-description"]')) {
+        if (trimmed === 'This will restore your') return '这将把您的';
+        if (trimmed === 'back to 100% using your') return '恢复至 100%，消耗您';
+        if (trimmed === 'soonest-expiring banked reset') return '最早过期的储存重置';
+        if (trimmed === 'banked reset') return '的储存重置';
+      }
+      if (trimmed === 'You have' && baseVal === undefined && contextEl.closest('[data-testid="banked-reset-offer-hint"]')) {
+        return '您有';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="api-keys-section"]')) {
+        if (trimmed === 'Add') return '添加';
+        if (trimmed === 'to use Gemini models at API pricing for chats on this computer.') {
+          return '即可在本机对话中按 API 定价使用 Gemini 模型。';
+        }
+      }
+      if (
+        (trimmed === 'Trust' || trimmed === 'Untrust' || trimmed === 'Trusted') &&
+        baseVal === undefined &&
+        contextEl.closest('[data-testid="folder-trust-control"], [data-testid="workspace-trust-modal"], [data-testid="workspace-trust-restricted-banner"]')
+      ) {
+        return trimmed === 'Trust' ? '信任' : trimmed === 'Untrust' ? '取消信任' : '已信任';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="computer-confirmation-card"]')) {
+        if (trimmed === 'Approve') return '批准';
+        if (trimmed === 'Action') return '操作';
+        if (trimmed === 'App') return '应用';
+        if (trimmed === 'Window') return '窗口';
+        if (trimmed === 'Element') return '元素';
+        if (trimmed === 'To') return '对象';
+        if (trimmed === 'Site') return '网站';
+        if (trimmed === 'Verified') return '已核验';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="replace-skill-modal"]')) {
+        if (trimmed === 'A personal skill named') return '名为';
+        if (trimmed === 'already exists. Replace it with the selected folder?') {
+          return '的个人技能已存在。要用所选文件夹替换它吗？';
+        }
+        if (trimmed === 'Replace') return '替换';
+      }
+      if (trimmed === 'Queued' && baseVal === undefined && contextEl.closest('[data-testid="session-delivery-chip"]')) {
+        return '排队中';
+      }
+      if ((trimmed === 'Accurate' || trimmed === 'Skip') && baseVal === undefined && contextEl.closest('[data-testid="voice-call-feedback"]')) {
+        return trimmed === 'Accurate' ? '内容准确' : '跳过';
+      }
+      if (
+        baseVal === undefined &&
+        contextEl.closest('[data-testid="environment-env-vars-section"], [data-testid="environment-network-secrets-section"]')
+      ) {
+        if (trimmed === 'Replace') return '替换';
+        if (trimmed === 'Configure') return '配置';
+        if (trimmed === 'Global') return '全局';
+      }
+      if (baseVal === undefined && contextEl.closest('[data-testid="credential-modal"]')) {
+        if (trimmed === 'Key') return '键名';
+        if (trimmed === 'Value') return '值';
+        if (trimmed === 'Scope') return '作用域';
       }
       return baseVal;
     }
@@ -641,6 +734,20 @@
         // 以数字 '0'-'9' 开头
         const mPct = trimmed.match(RE_PCT_LEFT);
         if (mPct) return replaceTrimmed(raw, trimmed, mPct[1] + '% 剩余');
+        const mPctCtx = trimmed.match(RE_PCT_CONTEXT_USED);
+        if (mPctCtx) return replaceTrimmed(raw, trimmed, '上下文窗口已占用 ' + mPctCtx[1] + '%');
+        const mBankAvail = trimmed.match(RE_BANKED_N_AVAILABLE);
+        if (
+          mBankAvail &&
+          (/banked\s+resets?/i.test(trimmed) ||
+            (contextEl && contextEl.closest && contextEl.closest('[data-testid="banked-resets-section"], [data-testid="banked-resets-count"], [data-testid="input-box-notification-card-badge"]')))
+        ) {
+          return replaceTrimmed(raw, trimmed, mBankAvail[1] + ' 次可用');
+        }
+        const mBankLeft = trimmed.match(RE_BANKED_N_LEFT);
+        if (mBankLeft && contextEl && contextEl.closest && contextEl.closest('[data-testid="banked-resets-section"]')) {
+          return replaceTrimmed(raw, trimmed, '剩余 ' + mBankLeft[1] + ' 次');
+        }
         const mWinComb = trimmed.match(RE_WINDOW_LIMIT_COMBINED);
         if (mWinComb) {
           const u = UNIT_MAP_SHORT[mWinComb[2].toLowerCase()] || mWinComb[2];
@@ -691,14 +798,51 @@
         return null;
       }
 
+      if (c0 === 183) {
+        const mBankExp = trimmed.match(RE_BANKED_RESET_EXPIRES);
+        if (mBankExp) {
+          return replaceTrimmed(raw, trimmed, '· 过期时间：' + mBankExp[1].trim() + '（剩余 ' + mBankExp[2] + ' 天）');
+        }
+        return null;
+      }
+
       const firstUpper = trimmed[0].toUpperCase();
-      if (firstUpper === 'S') {
+      if (firstUpper === 'C') {
+        const mCtxFull = trimmed.match(RE_CONTEXT_WINDOW_FULL);
+        if (mCtxFull) {
+          const prefix = mCtxFull[1] ? '上下文窗口约已占用 ' : '上下文窗口已占用 ';
+          const suffix = mCtxFull[3] ? '，上次回复后已压缩' : '';
+          return replaceTrimmed(raw, trimmed, prefix + mCtxFull[2] + '%' + suffix);
+        }
+        const mRestartApply = trimmed.match(RE_RESTART_TO_APPLY);
+        if (mRestartApply) {
+          return replaceTrimmed(raw, trimmed, '重启 ' + mRestartApply[1].trim() + ' 后生效。');
+        }
+        const mImpCookies = trimmed.match(RE_COULD_NOT_IMPORT_COOKIES);
+        if (mImpCookies) {
+          return replaceTrimmed(raw, trimmed, '无法导入 ' + mImpCookies[1].trim() + ' 的 Cookie。');
+        }
+      } else if (firstUpper === 'S') {
         const mSeeAll = trimmed.match(RE_SEE_ALL);
         if (mSeeAll) return replaceTrimmed(raw, trimmed, '查看全部 (' + mSeeAll[1] + ')');
         const mBreakdowns = trimmed.match(RE_SHOW_BREAKDOWNS);
         if (mBreakdowns) return replaceTrimmed(raw, trimmed, '展开明细 (' + mBreakdowns[1] + ' 项)');
         const mMoreSub = trimmed.match(RE_SHOW_MORE_SUBAGENTS);
         if (mMoreSub) return replaceTrimmed(raw, trimmed, '显示另外 ' + mMoreSub[1] + ' 个子智能体');
+        const mShowMore = trimmed.match(RE_SHOW_N_MORE);
+        if (mShowMore) {
+          return replaceTrimmed(
+            raw,
+            trimmed,
+            mShowMore[2]
+              ? '再显示 ' + mShowMore[1] + ' 项（剩余 ' + mShowMore[2] + ' 项）'
+              : '再显示 ' + mShowMore[1] + ' 项'
+          );
+        }
+        const mSavedKey = trimmed.match(RE_SAVED_API_KEY_ENDING);
+        if (mSavedKey) {
+          return replaceTrimmed(raw, trimmed, '已保存尾号为 ' + mSavedKey[1].trim() + ' 的 Gemini API 密钥');
+        }
         const mEarlierPosts = trimmed.match(RE_SWARM_SHOW_EARLIER_POSTS);
         if (mEarlierPosts) {
           return replaceTrimmed(raw, trimmed, '显示更早的 ' + mEarlierPosts[1] + ' 条发言（还有 ' + mEarlierPosts[2] + ' 条更早）');
@@ -714,10 +858,16 @@
         if (mPermDel) {
           return replaceTrimmed(raw, trimmed, '永久删除 ' + mPermDel[1] + ' 及 ' + mPermDel[2] + ' 个进行中的会话。');
         }
+        const mPluginPill = trimmed.match(RE_PLUGIN_PILL);
+        if (mPluginPill && contextEl && contextEl.closest && contextEl.closest('[data-testid="credential-plugin-pill"]')) {
+          return replaceTrimmed(raw, trimmed, '插件：' + mPluginPill[1].trim());
+        }
       } else if (firstUpper === 'W' || firstUpper === 'M') {
         if (firstUpper === 'M') {
           const mMoveGrp = trimmed.match(RE_MOVE_TO_GROUP_NAMED);
           if (mMoveGrp) return replaceTrimmed(raw, trimmed, '移至分组：' + mMoveGrp[1].trim());
+          const mManageApp = trimmed.match(RE_MANAGE_APP_SETTINGS);
+          if (mManageApp) return replaceTrimmed(raw, trimmed, '管理 ' + mManageApp[1].trim() + ' 的应用设置。');
         }
         const mNamed = trimmed.match(RE_NAMED_LIMIT_RESETS);
         if (mNamed) {
@@ -749,6 +899,14 @@
         if (mDelRec) {
           return replaceTrimmed(raw, trimmed, '这将从您的设备中删除 ' + mDelRec[1] + ' 条通话录音（' + mDelRec[2] + '），此操作无法撤销。');
         }
+        const mTrustFolders = trimmed.match(RE_TRUST_FOLDERS_IN);
+        if (mTrustFolders) {
+          return replaceTrimmed(raw, trimmed, '信任 ' + mTrustFolders[1].trim() + ' 中的文件夹？');
+        }
+        const mTrustedThru = trimmed.match(RE_TRUSTED_THROUGH);
+        if (mTrustedThru) {
+          return replaceTrimmed(raw, trimmed, '通过 ' + mTrustedThru[1].trim() + ' 继承信任');
+        }
         const mQuotaT = translateQuotaExhaustedZh(trimmed);
         if (mQuotaT) return replaceTrimmed(raw, trimmed, mQuotaT);
       } else if (firstUpper === 'F') {
@@ -761,6 +919,15 @@
         if (mNoConn) {
           return replaceTrimmed(raw, trimmed, '没有匹配“' + mNoConn[1] + '”的连接器');
         }
+        const mNeverAllow = trimmed.match(RE_NEVER_ALLOW_APP);
+        if (
+          mNeverAllow &&
+          contextEl &&
+          contextEl.closest &&
+          contextEl.closest('[data-testid="computer-app-policy-retry"], [data-testid="computer-app-policies"]')
+        ) {
+          return replaceTrimmed(raw, trimmed, '永不允许 ' + mNeverAllow[1].trim());
+        }
       } else if (firstUpper === 'O') {
         const mOpenHandle = trimmed.match(RE_SWARM_OPEN_HANDLE);
         if (mOpenHandle) return replaceTrimmed(raw, trimmed, '打开 ' + mOpenHandle[1]);
@@ -771,6 +938,8 @@
         if (firstUpper === 'E') {
           const mExportPct = trimmed.match(RE_SWARM_EXPORTING_PCT);
           if (mExportPct) return replaceTrimmed(raw, trimmed, '正在导出 ' + mExportPct[1] + '%');
+          const mOauthField = trimmed.match(RE_OAUTH_ENTER_FIELD);
+          if (mOauthField) return replaceTrimmed(raw, trimmed, '请输入您的 ' + mOauthField[1].trim() + ' 以继续 OAuth 登录。');
         }
         if (firstUpper === 'L') {
           const mLoadEarlier = trimmed.match(RE_SWARM_LOADING_EARLIER_POSTS);
@@ -779,6 +948,20 @@
         if (firstUpper === 'R') {
           const mRenderFile = trimmed.match(RE_SWARM_RENDERING_FILE);
           if (mRenderFile) return replaceTrimmed(raw, trimmed, '正在渲染 ' + mRenderFile[1] + '…');
+          const mReplCred = trimmed.match(RE_REPLACE_CRED_TITLE);
+          if (mReplCred) {
+            const kindZh = mReplCred[1].toLowerCase() === 'secret' ? '密钥' : '环境变量';
+            return replaceTrimmed(raw, trimmed, '替换' + kindZh + '：' + mReplCred[2].trim());
+          }
+          const mRelaunchFor = trimmed.match(RE_RELAUNCH_FOR);
+          if (
+            mRelaunchFor &&
+            contextEl &&
+            contextEl.closest &&
+            contextEl.closest('[data-testid="computer-permissions-relaunch-hint"]')
+          ) {
+            return replaceTrimmed(raw, trimmed, '为 ' + mRelaunchFor[2].trim() + ' 重新启动 ' + mRelaunchFor[1].trim());
+          }
           const mRemRecent = trimmed.match(RE_REMOVE_FROM_RECENT);
           if (mRemRecent) {
             return replaceTrimmed(raw, trimmed, '从最近记录移除 ' + mRemRecent[1].trim());
@@ -833,6 +1016,10 @@
         if (mVerTxt) {
           return replaceTrimmed(raw, trimmed, '版本 ' + mVerTxt[1].trim());
         }
+        const mVerBy = trimmed.match(RE_VERIFIED_BY);
+        if (mVerBy && contextEl && contextEl.closest && contextEl.closest('[data-testid="computer-confirmation-card"]')) {
+          return replaceTrimmed(raw, trimmed, '已由 ' + mVerBy[1].trim() + ' 核验');
+        }
       } else if (firstUpper === 'U') {
         const mUpNext = trimmed.match(RE_SWARM_UP_NEXT);
         if (mUpNext) {
@@ -841,6 +1028,18 @@
         const mUpd = trimmed.match(RE_UPDATED_AT);
         if (mUpd) {
           return replaceTrimmed(raw, trimmed, formatUpdatedAtZh(mUpd[1], mUpd[2]));
+        }
+        const mUploadLocal = trimmed.match(RE_UPLOAD_ALL_LOCAL);
+        if (mUploadLocal) {
+          return replaceTrimmed(raw, trimmed, '上传全部本地技能 (' + mUploadLocal[1] + ')');
+        }
+        const mUseBanked = trimmed.match(RE_USE_BANKED_RESET_LEFT);
+        if (mUseBanked) {
+          return replaceTrimmed(raw, trimmed, '使用储存重置（剩余 ' + mUseBanked[1] + ' 次）');
+        }
+        const mUntrustPath = trimmed.match(RE_UNTRUST_PATH);
+        if (mUntrustPath && contextEl && contextEl.closest && contextEl.closest('[data-testid="folder-untrust-btn"]')) {
+          return replaceTrimmed(raw, trimmed, '取消信任 ' + mUntrustPath[1].trim());
         }
       } else if (firstUpper === 'Z') {
         const mZip = trimmed.match(RE_ZIPPING_FOLDER);
@@ -880,6 +1079,15 @@
         const mCred = trimmed.match(RE_AVAILABLE_AI_CREDITS);
         if (mCred) {
           return replaceTrimmed(raw, trimmed, '可用 AI 点数：' + mCred[1].trim());
+        }
+        const mAlwaysAllow = trimmed.match(RE_ALWAYS_ALLOW_APP);
+        if (mAlwaysAllow) {
+          return replaceTrimmed(raw, trimmed, '始终允许 ' + mAlwaysAllow[1].trim() + '（删除或发送前仍会询问）');
+        }
+        const mAddCred = trimmed.match(RE_ADD_CRED_TITLE);
+        if (mAddCred) {
+          const kindZh = mAddCred[1].toLowerCase() === 'network secret' ? '网络密钥' : '环境变量';
+          return replaceTrimmed(raw, trimmed, '添加' + kindZh + '：' + mAddCred[2].trim());
         }
       }
 

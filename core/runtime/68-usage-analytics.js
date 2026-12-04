@@ -948,7 +948,7 @@
       return out;
     }
 
-    async function refresh() {
+    async function refresh(reuseRemote = false) {
       if (destroyed) return;
       const current = ++ticket;
       loading = true;
@@ -956,6 +956,7 @@
       try {
         const payload = {
           host: state.host,
+          reuseRemoteSnapshot: Boolean(reuseRemote && state.host),
           range: state.range,
           filters: { ...state.filters },
           selectedDay: state.selectedDay,
@@ -1010,7 +1011,7 @@
         state.logChatId = '';
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
         return;
       }
       if (action === 'toggle-filter') {
@@ -1021,7 +1022,7 @@
             state.filters[fk] = state.filters[fk] === fv ? '' : fv;
             state.logPage = 1;
             expandedLog = '';
-            refresh();
+            refresh(true);
           }
         }
         return;
@@ -1031,28 +1032,28 @@
         state.selectedDay = '';
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
         return;
       }
       if (action === 'day') {
         state.selectedDay = state.selectedDay === value ? '' : value;
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
         return;
       }
       if (action === 'log-filter') {
         state.logFilter = value;
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
         return;
       }
       if (action === 'filter-chat') {
         state.logChatId = state.logChatId === value ? '' : value;
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
         return;
       }
       if (action === 'log-page') {
@@ -1060,7 +1061,7 @@
         if (nextPage !== state.logPage) {
           state.logPage = nextPage;
           expandedLog = '';
-          refresh();
+          refresh(true);
         }
       }
     }
@@ -1073,7 +1074,7 @@
       if (clamped !== state.logPage) {
         state.logPage = clamped;
         expandedLog = '';
-        refresh();
+        refresh(true);
       }
     }
 
@@ -1099,7 +1100,7 @@
           state.logPageSize = nextSize;
           state.logPage = 1;
           expandedLog = '';
-          refresh();
+          refresh(true);
         }
         return;
       }
@@ -1113,7 +1114,7 @@
         state.filters[key] = event.target.value || '';
         state.logPage = 1;
         expandedLog = '';
-        refresh();
+        refresh(true);
       }
     }
 
@@ -1122,7 +1123,7 @@
       state.logSearch = event.target.value || '';
       state.logPage = 1;
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { searchTimer = null; refresh(); }, 160);
+      searchTimer = setTimeout(() => { searchTimer = null; refresh(true); }, 160);
     }
 
     function onKey(event) {
@@ -1292,7 +1293,14 @@
       root.id = 'ag-analytics-pane';
       right.setAttribute('data-ag-analytics-right-pane', '1');
       right.appendChild(root);
-      const sshHosts = MODULES.sshRemote ? boot.userConfig.sshHosts.map(host => String(host || '').trim()).filter(Boolean) : [];
+      const rawSshHosts = MODULES.sshRemote && Array.isArray(boot.userConfig?.sshHosts) ? boot.userConfig.sshHosts : [];
+      const sshHosts = Array.from(
+        new Set(
+          rawSshHosts
+            .map(host => String(host || '').trim())
+            .filter(host => host && !host.startsWith('-') && /^[a-zA-Z0-9_@][a-zA-Z0-9._:@-]{0,127}$/.test(host))
+        )
+      );
       pane = createUsageAnalyticsPane({ root, request, isZhUi: () => Boolean(MODULES.i18n), openChat, sshHosts });
       sidebar.addEventListener('click', deactivate, true);
       nav.addEventListener('click', activate);

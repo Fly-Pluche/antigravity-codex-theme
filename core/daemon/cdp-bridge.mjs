@@ -1018,9 +1018,10 @@ export function createCdpManager({
               }
               void (async () => {
                 try {
-                  const out = req.host
-                    ? await usageAnalyticsReader.getRemoteUsageAnalytics(req.host, request =>
-                      sshRemoteCtrl.requestUsage?.(req.host, request, bundleCtrl.getState().activeConfig), req)
+                  const host = typeof req.host === 'string' ? req.host.trim() : '';
+                  const out = host
+                    ? await usageAnalyticsReader.getRemoteUsageAnalytics(host, request =>
+                      sshRemoteCtrl.requestUsage?.(host, request, bundleCtrl.getState().activeConfig), req)
                     : await usageAnalyticsReader.getUsageAnalytics(endpoint.conversationsDir, req);
                   await replyUsageAnalytics(out);
                 } catch (err) {
@@ -1376,11 +1377,15 @@ export function createCdpManager({
       if (!lastSyncedActivityViewJson) {
         lastSyncedActivityViewJson = curActivityViewJson;
       }
+      const sshEnabled = Boolean(activeConfig.enabled && activeConfig.modules?.sshRemote);
       if (sshRemoteCtrl && typeof sshRemoteCtrl.syncState === 'function') {
         sshRemoteCtrl.syncState({
-          enabled: Boolean(activeConfig.enabled && activeConfig.modules?.sshRemote),
+          enabled: sshEnabled,
           sshHosts: activeConfig.sshHosts
         });
+      }
+      if (usageAnalyticsReader && typeof usageAnalyticsReader.syncRemoteHosts === 'function') {
+        usageAnalyticsReader.syncRemoteHosts(sshEnabled ? activeConfig.sshHosts : []);
       }
       if (!activeConfig.enabled) {
         targetThemeModes.clear();

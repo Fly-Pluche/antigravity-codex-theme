@@ -385,6 +385,45 @@ test('host selector switches the analytics query and keeps local chat links and 
   h.cleanup();
 });
 
+test('host selector deduplicates/validates sshHosts and sets reuseRemoteSnapshot only for filter/page interactions', async () => {
+  const h = harness({ zh: true });
+  h.sandbox.MODULES.sshRemote = true;
+  h.sandbox.boot.userConfig.sshHosts = ['node032', ' node032 ', '-badflag', 'bad host', 'node033'];
+  h.load('68-usage-analytics.js');
+  h.run('mountUsageAnalytics()');
+  h.document.getElementById('ag-analytics-nav-btn').click();
+  const pane = h.document.getElementById('ag-analytics-pane');
+  assert.equal((pane.innerHTML.match(/<option value="node032">/g) || []).length, 1);
+  assert.match(pane.innerHTML, /<option value="node033">node033<\/option>/);
+  assert.doesNotMatch(pane.innerHTML, /-badflag|bad host/);
+
+  const select = pane.appendChild(new Element('select'));
+  select.setAttribute('data-ua-control', 'host');
+  select.value = 'node032';
+  select.dispatch('change');
+  const switchReq = h.requests.at(-1);
+  assert.equal(switchReq.host, 'node032');
+  assert.equal(switchReq.reuseRemoteSnapshot, false);
+  h.sandbox.__ag_on_usage_analytics(switchReq.reqId, result());
+  await flush();
+
+  const rangeBtn = pane.appendChild(new Element('button'));
+  rangeBtn.setAttribute('data-ua-action', 'range');
+  rangeBtn.setAttribute('data-ua-value', '30d');
+  rangeBtn.click();
+  const filterReq = h.requests.at(-1);
+  assert.equal(filterReq.host, 'node032');
+  assert.equal(filterReq.reuseRemoteSnapshot, true);
+
+  const refreshBtn = pane.appendChild(new Element('button'));
+  refreshBtn.setAttribute('data-ua-action', 'refresh');
+  refreshBtn.click();
+  const refreshReq = h.requests.at(-1);
+  assert.equal(refreshReq.host, 'node032');
+  assert.equal(refreshReq.reuseRemoteSnapshot, false);
+  h.cleanup();
+});
+
 test('clicking sidebar #ag-quota directly opens Analytics from a closed Settings dialog with no hover pill', async () => {
   const h = harness({ zh: true });
   h.dialog.remove();

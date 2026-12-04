@@ -868,3 +868,238 @@ test('Antigravity 2.37.0: localizes connectors popover, remote automation chat c
     h.cleanup();
   }
 });
+
+test('Antigravity 2.38.0: localizes context indicator, model selector effort header/API key, banked resets, trust, computer use & live browser while preserving effort tiers', () => {
+  const staticAndDynamicCases = [
+    ['Context Window', '上下文窗口'],
+    ['Instructions and tools', '指令与工具'],
+    ['Compacted since the last response; counts update after the next one.', '上次回复后已执行压缩；计数将在下一次回复后更新。'],
+    ['Context window 31% full', '上下文窗口已占用 31%'],
+    [
+      'Context window about 82% full, compacted since the last response',
+      '上下文窗口约已占用 82%，上次回复后已压缩'
+    ],
+    ['31% of the context window used', '上下文窗口已占用 31%'],
+    ['Thinking effort', '思考强度'],
+    [
+      'Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.',
+      '控制模型在回复前用于推理的时间与额度。更高的强度可提升难题准确度，但响应更慢且消耗更多额度。'
+    ],
+    ['Using your Gemini API key', '正在使用您的 Gemini API 密钥'],
+    ['Manage API Key', '管理 API 密钥'],
+    ['Upgrade for highest rate limits', '升级以获得最高速率限额'],
+    ['For most deep reasoning and complex problems', '适用于大多数深度推理与复杂任务'],
+    ['For your hardest, long-horizon tasks', '适用于最具挑战性的长周期任务'],
+    ['For speed and efficiency in execution tasks', '兼顾执行速度与效率的任务'],
+    [
+      'Neon that may offload routine steps to Hydrogen. Same Neon-level quality, fewer tokens used.',
+      '可将常规步骤分流至 Hydrogen 执行的 Neon 编排模型。保持 Neon 同等质量，消耗更少 Token。'
+    ],
+    ['Cloud Agents Data', '云端智能体数据'],
+    ['Delete all Cloud Agents data', '删除所有云端智能体数据'],
+    ['Delete All Cloud Agents Data?', '删除所有云端智能体数据？'],
+    [
+      'Permanently delete your cloud conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.',
+      '永久删除您的云端对话、项目、定时自动化任务、已连接插件及设置。桌面客户端及 Google 账号中的数据不受影响。'
+    ],
+    [
+      'Configure global network secrets and environment variables for your cloud environments.',
+      '配置云端运行环境的全局网络密钥与环境变量。'
+    ],
+    ['Network secrets', '网络密钥'],
+    ['+ Add secret', '+ 添加密钥'],
+    ['No global network secrets saved yet.', '尚未保存全局网络密钥。'],
+    ['Environment variables', '环境变量'],
+    ['+ Add variable', '+ 添加变量'],
+    ['No global environment variables saved yet.', '尚未保存全局环境变量。'],
+    ['Add Network Secret', '添加网络密钥'],
+    ['Add Environment Variable', '添加环境变量'],
+    ['Replace secret: GITHUB_TOKEN', '替换密钥：GITHUB_TOKEN'],
+    ['Add environment variable: NODE_ENV', '添加环境变量：NODE_ENV'],
+    ['Allowed hosts', '允许的主机'],
+    ['Auth format', '认证格式'],
+    ['Banked Resets', '储存重置次数'],
+    ['Covered by Banked Resets', '支持使用储存重置'],
+    ['Use reset', '使用重置'],
+    ['Use 1 banked reset?', '使用 1 次储存重置？'],
+    ['Reset Gemini usage', '重置 Gemini 额度'],
+    ['2 banked resets available', '2 次可用'],
+    ['Use banked reset (2 left)', '使用储存重置（剩余 2 次）'],
+    [' · Expires Mar 12 (5d left)', ' · 过期时间：Mar 12（剩余 5 天）'],
+    ['API Keys', 'API 密钥'],
+    ['Gemini API Key', 'Gemini API 密钥'],
+    ['Changes take effect after restarting Antigravity.', '重启 Antigravity 后生效。'],
+    ['Saved Gemini API key ending in ABCD', '已保存尾号为 ABCD 的 Gemini API 密钥'],
+    ['Hide name and email', '隐藏姓名和邮箱'],
+    ['Seasonal touches', '节日装饰效果'],
+    ['Hide snow', '隐藏雪花'],
+    ['Import from Chrome', '从 Chrome 导入'],
+    ['Import cookies from Chrome (', '从 Chrome 导入 Cookie ('],
+    ['Could not import cookies for github.com.', '无法导入 github.com 的 Cookie。'],
+    ['This project is in Restricted Mode', '此项目处于受限模式'],
+    ['Trust folders in antigravity-codex-theme?', '信任 antigravity-codex-theme 中的文件夹？'],
+    ['Trusted through /Users/dev', '通过 /Users/dev 继承信任'],
+    ['Stay restricted', '保持受限'],
+    ['Computer use: app permissions', '桌面操控：应用权限'],
+    ['Always allow Safari (still asks before deleting or sending)', '始终允许 Safari（删除或发送前仍会询问）'],
+    ['Manage Safari app settings.', '管理 Safari 的应用设置。'],
+    ['Confirm before the agent continues', '继续前请确认'],
+    ['Take over myself', '由我接管'],
+    ['Deny & Stop', '拒绝并停止'],
+    ['Live browser', '实时浏览器'],
+    ['You’re in control', '当前由您控制'],
+    ['Take control', '接管控制'],
+    ['Upload all local (4)', '上传全部本地技能 (4)'],
+    ['Show 200 more (540 remaining)', '再显示 200 项（剩余 540 项）'],
+    ['Show 12 more', '再显示 12 项'],
+    ['Enter your domain to continue to OAuth sign-in.', '请输入您的 domain 以继续 OAuth 登录。'],
+    ['Queued for delivery to the agent', '已排队等待发送给智能体'],
+    ['Delivered to agent', '已送达智能体'],
+    ['Finalizing transcription…', '正在整理转写文本…'],
+    ['Rate call', '评价本次通话'],
+    ['Thanks for the feedback', '感谢您的反馈'],
+    // Model effort tiers & badges must remain untouched English
+    ['Low', 'Low'],
+    ['Medium', 'Medium'],
+    ['High', 'High'],
+    ['Extra High', 'Extra High'],
+    ['Max', 'Max'],
+    ['New', 'New']
+  ];
+
+  const nodes = staticAndDynamicCases.map(([input]) => ({ nodeType: 3, nodeValue: input, parentElement: mkEl() }));
+
+  // Container-scoped 2.38.0 short words & split JSX nodes
+  const ctxPanel = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="context-usage-panel"]'] });
+  const ctxPctUsed = { nodeType: 3, nodeValue: '% used', parentElement: ctxPanel };
+  const ctxOf = { nodeType: 3, nodeValue: ' of', parentElement: ctxPanel };
+  const ctxFree = { nodeType: 3, nodeValue: 'Free', parentElement: ctxPanel };
+
+  const bankedCount = mkEl({ tagName: 'SPAN', closestMatchers: ['[data-testid="banked-resets-count"]'] });
+  const bankedAvail = { nodeType: 3, nodeValue: ' available', parentElement: bankedCount };
+
+  const bankedSec = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="banked-resets-section"]'] });
+  const bankedLeft = { nodeType: 3, nodeValue: '3 left', parentElement: bankedSec };
+
+  const apiSec = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="api-keys-section"]'] });
+  const apiAdd = { nodeType: 3, nodeValue: 'Add ', parentElement: apiSec };
+  const apiSuffix = { nodeType: 3, nodeValue: ' to use Gemini models at API pricing for chats on this computer.', parentElement: apiSec };
+
+  const trustCtrl = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="folder-trust-control"]'] });
+  const trustBtn = { nodeType: 3, nodeValue: 'Trust', parentElement: trustCtrl };
+  const untrustBtn = { nodeType: 3, nodeValue: 'Untrust', parentElement: trustCtrl };
+  const trustedBadge = { nodeType: 3, nodeValue: 'Trusted', parentElement: trustCtrl };
+
+  const compCard = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="computer-confirmation-card"]'] });
+  const compApprove = { nodeType: 3, nodeValue: 'Approve', parentElement: compCard };
+  const compAction = { nodeType: 3, nodeValue: 'Action', parentElement: compCard };
+  const compApp = { nodeType: 3, nodeValue: 'App', parentElement: compCard };
+  const compVerifiedBy = { nodeType: 3, nodeValue: 'Verified by Antigravity', parentElement: compCard };
+
+  const liveStatus = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="live-browser-status"]'] });
+  const liveWord = { nodeType: 3, nodeValue: 'Live', parentElement: liveStatus };
+  const idleWord = { nodeType: 3, nodeValue: 'Idle', parentElement: liveStatus };
+
+  const replaceModal = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="replace-skill-modal"]'] });
+  const replaceBtn = { nodeType: 3, nodeValue: 'Replace', parentElement: replaceModal };
+
+  const deliveryChip = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="session-delivery-chip"]'] });
+  const queuedWord = { nodeType: 3, nodeValue: 'Queued', parentElement: deliveryChip };
+
+  const voiceFb = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="voice-call-feedback"]'] });
+  const accurateWord = { nodeType: 3, nodeValue: 'Accurate', parentElement: voiceFb };
+  const skipWord = { nodeType: 3, nodeValue: 'Skip', parentElement: voiceFb };
+
+  const ctxIndBtn = mkEl({
+    tagName: 'BUTTON',
+    attrs: { 'aria-label': 'Context window 31% full' }
+  });
+  const settingsSearchInput = mkEl({
+    tagName: 'INPUT',
+    attrs: { placeholder: 'Search settings', 'aria-label': 'Search settings' }
+  });
+  const credModal = mkEl({ tagName: 'DIV', closestMatchers: ['[data-testid="credential-modal"]'] });
+  const credKey = { nodeType: 3, nodeValue: 'Key', parentElement: credModal };
+  const credVal = { nodeType: 3, nodeValue: 'Value', parentElement: credModal };
+  const credScope = { nodeType: 3, nodeValue: 'Scope', parentElement: credModal };
+  const pluginPill = mkEl({ tagName: 'SPAN', closestMatchers: ['[data-testid="credential-plugin-pill"]'] });
+  const pluginPillTxt = { nodeType: 3, nodeValue: 'Plugin: github', parentElement: pluginPill };
+
+  // Unscoped bare single words must stay untranslated outside their containers
+  const unscopedBare = ['Free', 'Trust', 'Untrust', 'Trusted', 'Approve', 'Action', 'App', 'Replace', 'Queued', 'Accurate', 'Skip', 'Add', 'Key', 'Value', 'Scope'].map(
+    (w) => ({ nodeType: 3, nodeValue: w, parentElement: mkEl() })
+  );
+
+  const h = runI18nHarness({
+    nodes: [
+      ...nodes,
+      ctxPctUsed,
+      ctxOf,
+      ctxFree,
+      bankedAvail,
+      bankedLeft,
+      apiAdd,
+      apiSuffix,
+      trustBtn,
+      untrustBtn,
+      trustedBadge,
+      compApprove,
+      compAction,
+      compApp,
+      compVerifiedBy,
+      liveWord,
+      idleWord,
+      replaceBtn,
+      queuedWord,
+      accurateWord,
+      skipWord,
+      credKey,
+      credVal,
+      credScope,
+      pluginPillTxt,
+      ...unscopedBare
+    ],
+    attrEls: [ctxIndBtn, settingsSearchInput]
+  });
+  try {
+    for (let i = 0; i < staticAndDynamicCases.length; i++) {
+      assert.equal(
+        nodes[i].nodeValue,
+        staticAndDynamicCases[i][1],
+        `2.38.0 translation mismatch for ${staticAndDynamicCases[i][0]}`
+      );
+    }
+    assert.equal(ctxIndBtn.getAttribute('aria-label'), '上下文窗口已占用 31%');
+    assert.equal(settingsSearchInput.getAttribute('placeholder'), '搜索设置');
+    assert.equal(settingsSearchInput.getAttribute('aria-label'), '搜索设置');
+    assert.equal(credKey.nodeValue, '键名');
+    assert.equal(credVal.nodeValue, '值');
+    assert.equal(credScope.nodeValue, '作用域');
+    assert.equal(pluginPillTxt.nodeValue, '插件：github');
+    assert.equal(ctxPctUsed.nodeValue, '% 已用');
+    assert.equal(ctxOf.nodeValue, ' /');
+    assert.equal(ctxFree.nodeValue, '可用');
+    assert.equal(bankedAvail.nodeValue, ' 次可用');
+    assert.equal(bankedLeft.nodeValue, '剩余 3 次');
+    assert.equal(apiAdd.nodeValue, '添加');
+    assert.equal(apiSuffix.nodeValue, ' 即可在本机对话中按 API 定价使用 Gemini 模型。');
+    assert.equal(trustBtn.nodeValue, '信任');
+    assert.equal(untrustBtn.nodeValue, '取消信任');
+    assert.equal(trustedBadge.nodeValue, '已信任');
+    assert.equal(compApprove.nodeValue, '批准');
+    assert.equal(compAction.nodeValue, '操作');
+    assert.equal(compApp.nodeValue, '应用');
+    assert.equal(compVerifiedBy.nodeValue, '已由 Antigravity 核验');
+    assert.equal(liveWord.nodeValue, '实时');
+    assert.equal(idleWord.nodeValue, '空闲');
+    assert.equal(replaceBtn.nodeValue, '替换');
+    assert.equal(queuedWord.nodeValue, '排队中');
+    assert.equal(accurateWord.nodeValue, '内容准确');
+    assert.equal(skipWord.nodeValue, '跳过');
+    for (const n of unscopedBare) {
+      assert.equal(n.nodeValue, n.nodeValue.match(/^[A-Za-z]+$/)?.[0], `Unscoped ${n.nodeValue} must stay untranslated`);
+    }
+  } finally {
+    h.cleanup();
+  }
+});

@@ -471,6 +471,7 @@
             suggestModelDescPost: ' 自动按模型与档位分组，推荐 Gemini 3.8 Flash Low',
             refreshModelsTitle: '重新拉取 agy models',
             menuModelsHdr: '模型',
+            menuEffortHdr: '思考强度',
             recommendedBadge: '推荐',
             modSsh: 'SSH Remote 远端只读统计',
             modSshDesc: '通过远端只读 Python 提取脱敏数值元数据，不在本地拷贝 .db 文件',
@@ -595,6 +596,7 @@
           suggestModelDescPost: '; Gemini 3.8 Flash Low recommended',
           refreshModelsTitle: 'Refresh agy models',
           menuModelsHdr: 'Models',
+          menuEffortHdr: 'Thinking effort',
           recommendedBadge: 'Rec',
           modSsh: 'SSH Remote Read-Only Telemetry',
           modSshDesc: 'Extracts sanitized numeric metadata via remote read-only Python with zero local .db copy',
@@ -1090,6 +1092,12 @@
           return;
         }
 
+        const s = getStrings();
+        const subFg = sub.querySelector('[focusgroup], [role="menu"]');
+        if (subFg) subFg.setAttribute('aria-label', s.menuEffortHdr);
+        const subHdrSpan = sub.querySelector('.ag-s-menu-hdr > span');
+        if (subHdrSpan) subHdrSpan.textContent = s.menuEffortHdr;
+
         const listEl = sub.querySelector('.ag-s-menu-list');
         if (listEl) {
           const curId = uiState.config.promptSuggestionModel;
@@ -1239,10 +1247,13 @@
         const subFg = document.createElement('div');
         subFg.setAttribute('focusgroup', 'menu nomemory');
         if (!SUPPORTS_FOCUSGROUP) subFg.setAttribute('role', 'menu');
-        subFg.setAttribute('aria-label', 'Thinking effort');
+        const initEffortHdr = getStrings().menuEffortHdr;
+        subFg.setAttribute('aria-label', initEffortHdr);
         subFg.innerHTML =
           '<div class="ag-s-menu-hdr">' +
-          '<span>Thinking effort</span>' +
+          '<span>' +
+          escHtml(initEffortHdr) +
+          '</span>' +
           '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
           '<circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 4.8h.01" stroke-linecap="round"/>' +
           '</svg>' +

@@ -910,8 +910,17 @@ export function createUsageAnalyticsReader({ getDatabaseSync, cacheFile = null }
   let cacheTimezone;
   let dirty = false;
   let queue = Promise.resolve();
+  let remoteTimezone;
   const remoteEntries = new Map();
+  const remoteSnapshots = new Map();
   const remoteScans = new Map();
+  function syncRemoteTimezone() {
+    const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (remoteTimezone === localTimezone) return;
+    remoteTimezone = localTimezone;
+    remoteEntries.clear();
+    remoteSnapshots.clear();
+  }
   function load() {
     const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (entries && cacheTimezone === localTimezone) return;
@@ -1011,6 +1020,7 @@ export function createUsageAnalyticsReader({ getDatabaseSync, cacheFile = null }
 
   async function scanRemote(host, request, nowMs) {
     const start = Date.now();
+    syncRemoteTimezone();
     const list = await request({ usage: 'list' });
     if (!list?.dbs) throw new Error('ssh-unavailable');
     const stats = scanStats();
@@ -1033,24 +1043,35 @@ export function createUsageAnalyticsReader({ getDatabaseSync, cacheFile = null }
         changed.push({ cid, id, sig, mtimeMs });
       }
     }
-    for (let i = 0; i < changed.length; i += SSH_BATCH_SIZE) {
-      const batch = changed.slice(i, i + SSH_BATCH_SIZE);
-      const response = await request({ usage: 'read', cids: batch.map(({ cid }) => cid) });
-      if (!response?.snapshots) throw new Error('ssh-unavailable');
-      for (const [index, { id, sig, mtimeMs }] of batch.entries()) {
-        const snapshot = response.snapshots[index];
-        if (!snapshot) {
-          stats.failedDbs++;
-          continue;
+    let completed = false;
+    try {
+      for (let i = 0; i < changed.length; i += SSH_BATCH_SIZE) {
+        const batch = changed.slice(i, i + SSH_BATCH_SIZE);
+        const response = await request({ usage: 'read', cids: batch.map(({ cid }) => cid) });
+        if (!response?.snapshots) throw new Error('ssh-unavailable');
+        for (const [index, { id, sig, mtimeMs }] of batch.entries()) {
+          const snapshot = response.snapshots[index];
+          if (!snapshot) {
+            stats.failedDbs++;
+            continue;
+          }
+          try {
+            current.set(id, readRemoteRollup(snapshot, sig, mtimeMs, id, present, retentionCutoffMs));
+            stats.parsedDbs++;
+          } catch {
+            stats.failedDbs++;
+          }
         }
-        current.set(id, readRemoteRollup(snapshot, sig, mtimeMs, id, present, retentionCutoffMs));
-        stats.parsedDbs++;
+        await yieldToDaemon();
       }
-      await yieldToDaemon();
+      completed = true;
+    } finally {
+      if (completed || stats.parsedDbs > 0) remoteEntries.set(host, current);
     }
-    remoteEntries.set(host, current);
     stats.scanMs = Date.now() - start;
-    return { entries: [...present].flatMap(id => current.has(id) ? [[id, current.get(id)]] : []), stats };
+    const result = { entries: [...present].flatMap(id => current.has(id) ? [[id, current.get(id)]] : []), stats };
+    remoteSnapshots.set(host, result);
+    return result;
   }
 
   return {
@@ -1060,14 +1081,36 @@ export function createUsageAnalyticsReader({ getDatabaseSync, cacheFile = null }
       return pending;
     },
     async getRemoteUsageAnalytics(host, request, opts = {}) {
+      syncRemoteTimezone();
       let pending = remoteScans.get(host);
+      if (!pending && opts?.reuseRemoteSnapshot && remoteSnapshots.has(host)) {
+        const cached = remoteSnapshots.get(host);
+        return summarize(cached.entries, opts, true, {
+          ...cached.stats,
+          cachedDbs: cached.entries.length,
+          parsedDbs: 0,
+          scanMs: 0
+        });
+      }
       if (!pending) {
-        const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+        const nowMs = Number.isFinite(opts?.nowMs) && !Number.isNaN(new Date(opts.nowMs).getTime()) ? opts.nowMs : Date.now();
         pending = scanRemote(host, request, nowMs).finally(() => remoteScans.delete(host));
         remoteScans.set(host, pending);
       }
       const { entries, stats } = await pending;
       return summarize(entries, opts, true, stats);
+    },
+    syncRemoteHosts(allowedHosts = []) {
+      if (remoteEntries.size === 0 && remoteSnapshots.size === 0) return;
+      const allowed = new Set(
+        Array.isArray(allowedHosts) ? allowedHosts.map(h => String(h || '').trim()).filter(Boolean) : []
+      );
+      for (const host of [...remoteEntries.keys()]) {
+        if (!allowed.has(host)) remoteEntries.delete(host);
+      }
+      for (const host of [...remoteSnapshots.keys()]) {
+        if (!allowed.has(host)) remoteSnapshots.delete(host);
+      }
     }
   };
 }

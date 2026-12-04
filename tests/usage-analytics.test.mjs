@@ -149,6 +149,59 @@ test('SSH analytics reads filtered SQLite snapshots, reuses unchanged rollups an
   assert.equal(connections, 1);
 });
 
+test('SSH analytics preserves completed batches after mid-scan failure, isolates bad snapshots, reuses cached snapshots and evicts removed hosts', async () => {
+  const analytics = reader();
+  const dbs = Array.from({ length: 18 }, (_, i) => [id(i + 1), `sig-${i + 1}:100|0:0`, nowMs]);
+  const validSnapshot = {
+    trajectoryType: 4,
+    metadata: proto([[2, proto([[1, Math.floor(nowMs / 1000)]])], [18, 'remote-proj']]).toString('hex'),
+    parentRefs: [],
+    steps: [[1, 15, proto([[1, proto([[1, Math.floor(nowMs / 1000)]])]]).toString('hex')]],
+    generations: [[0, generation(1).toString('hex')]]
+  };
+  let readAttempts = 0;
+  let listCalls = 0;
+  const readBatches = [];
+  const request = async req => {
+    if (req.usage === 'list') {
+      listCalls++;
+      return { dbs };
+    }
+    readAttempts++;
+    readBatches.push(req.cids);
+    if (readAttempts === 2) return null; // Fail batch 2 on first scan
+    return {
+      snapshots: req.cids.map(cid => (cid === id(2) ? { trajectoryType: 4, parentRefs: null } : validSnapshot))
+    };
+  };
+
+  await assert.rejects(() => analytics.getRemoteUsageAnalytics('edge-host', request, { nowMs, range: '7d' }), /ssh-unavailable/);
+  assert.deepEqual(readBatches.map(b => b.length), [16, 2]);
+
+  // Retry should skip the 15 valid DBs parsed in batch 1 and only re-read the 1 bad DB + 2 remaining DBs.
+  const recovered = await analytics.getRemoteUsageAnalytics('edge-host', request, { nowMs, range: '7d' });
+  assert.equal(readBatches.length, 3);
+  assert.equal(readBatches[2].length, 3);
+  assert.equal(recovered.scanStats.cachedDbs, 15);
+  assert.equal(recovered.scanStats.parsedDbs, 2);
+  assert.equal(recovered.scanStats.failedDbs, 1);
+
+  // Filter/page reuse skips SSH list/read completely once a full snapshot exists.
+  const listBeforeReuse = listCalls;
+  const readsBeforeReuse = readAttempts;
+  const reused = await analytics.getRemoteUsageAnalytics('edge-host', request, { nowMs, range: '30d', reuseRemoteSnapshot: true });
+  assert.equal(listCalls, listBeforeReuse);
+  assert.equal(readAttempts, readsBeforeReuse);
+  assert.equal(reused.scanStats.cachedDbs, 17);
+  assert.equal(reused.scanStats.failedDbs, 1);
+
+  // Removing the host evicts cached entries and snapshots.
+  analytics.syncRemoteHosts([]);
+  await analytics.getRemoteUsageAnalytics('edge-host', request, { nowMs, range: '7d', reuseRemoteSnapshot: true });
+  assert.equal(listCalls, listBeforeReuse + 1);
+  assert.equal(readAttempts, readsBeforeReuse + 2);
+});
+
 test('real SQLite generation and step metadata produce day-level KPI, model, effort and workspace totals', async t => {
   const dir = tempDir(t);
   const first = localNoon(23);
